@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Claude UserPromptSubmit hook: route each prompt against the live FBK core.
+set -u
+ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+POINTER_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/frankenbrain/core"
+POINTER=""
+[[ -r "$POINTER_FILE" ]] && POINTER="$(head -n 1 "$POINTER_FILE" | tr -d '\r')"
+CORE="${FRANKENBRAIN_CORE:-${POINTER:-$ROOT}}"
+
+fallback() {
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"FBK enrutamiento no disponible; clasifica la tarea antes de ejecutarla."}}'
+    exit 0
+}
+
+if [[ "$ROOT" == */plugins/cache/* && -z "${FRANKENBRAIN_CORE:-$POINTER}" && -z "${FRANKENBRAIN_WSL_CORE:-}" ]]; then
+    fallback
+fi
+
+case "$(uname -s 2>/dev/null)" in
+    MINGW* | MSYS* | CYGWIN*)
+        [[ -r "$ROOT/hooks/native-python" ]] || fallback
+        source "$ROOT/hooks/native-python"
+        prepare_native_python "$CORE"
+        native_status=$?
+        if [[ $native_status -eq 0 ]]; then
+            out="$(run_native_python src.workload_hook 2>/dev/null)"
+        elif [[ $native_status -eq 1 ]] && command -v wsl.exe >/dev/null 2>&1; then
+            CORE="$(resolve_wsl_core "$CORE")" || fallback
+            out="$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' wsl.exe -e bash "$CORE/bin/fbk" workload_hook 2>/dev/null)"
+        else
+            fallback
+        fi
+        ;;
+    *) out="$(bash "$CORE/bin/fbk" workload_hook 2>/dev/null)" ;;
+esac
+[[ -n "${out:-}" ]] || fallback
+printf '%s\n' "$out"

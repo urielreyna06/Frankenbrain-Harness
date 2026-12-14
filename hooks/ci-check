@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# On Windows (Git Bash/MSYS/Cygwin) run the gate with the native Python, like
+# hooks/skill-usage. Without a native Python keep the session usable: no-op.
+case "$(uname -s 2>/dev/null)" in
+    MINGW* | MSYS* | CYGWIN*)
+        ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+        if [[ -r "$ROOT/hooks/native-python" ]]; then
+            source "$ROOT/hooks/native-python"
+            if prepare_native_python "$ROOT"; then
+                run_native_python hooks.ci_check
+                exit 0
+            fi
+        fi
+        cat >/dev/null
+        printf '{}\n'
+        exit 0
+        ;;
+esac
+exec python3 "$(dirname "$0")/ci_check.py"

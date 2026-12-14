@@ -1,0 +1,679 @@
+"""B21 delegation preference gate: delegate by default, never silently go direct.
+
+Direct work is only possible with an explicit, recorded authorization.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import tomllib
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Literal
+
+from src.delegate_budget import Budget, estimate_tokens
+from src.delegate_fallback import (
+    FallbackPolicy,
+    classify_failure,
+    classify_plain_output,
+    next_action,
+)
+from src.delegate_record import DispatchRecord
+from src.delegate_scope import ScopeError, check_scope, guarded_run
+from src.delegate_validate import persist_if_valid, validate_output
+
+
+@dataclass(frozen=True)
+class DelegationTask:
+    task_id: str
+    prompt: str
+    repo: str
+    cwd: str
+    agent: str
+    route: str
+    prefer_delegate: bool = True
+    allow_direct: bool = False
+    allow_direct_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class GateDecision:
+    status: Literal["dispatch", "blocked", "direct"]
+    reason: str
+    record: DispatchRecord
+
+
+@dataclass(frozen=True)
+class TierDecision:
+    tier: Literal["light", "medium", "heavy"]
+    confidence: float
+    escalated: bool
+    reason: str
+
+
+def select_model_tier(
+    task_text: str,
+    *,
+    file_count: int = 1,
+    is_security_sensitive: bool = False,
+    confidence_threshold: float = 0.70,
+) -> TierDecision:
+    """Suggest a model tier from explicit task cues without changing dispatch."""
+    if not 0 < confidence_threshold <= 1.0:
+        raise ValueError("confidence_threshold must be in (0, 1]")
+    if file_count < 1:
+        raise ValueError("file_count must be positive")
+
+    prompt = " ".join(task_text.lower().split())
+    if is_security_sensitive or re.search(
+        r"\b(security|secure|auth|authentication|authorization|credential|secret|"
+        r"seguridad|autenticaci[oó]n|autorizaci[oó]n)\b",
+        prompt,
+    ):
+        decision = TierDecision("heavy", 0.95, True, "security-sensitive task")
+    elif re.search(r"\b(migrat\w*|migraci[oó]n\w*)\b", prompt):
+        decision = TierDecision("heavy", 0.90, True, "migration task")
+    elif file_count >= 3 and re.search(
+        r"\b(architecture|architectural|arquitectura)\b", prompt
+    ):
+        decision = TierDecision("heavy", 0.90, True, "multi-file architecture task")
+    elif file_count <= 2 and re.search(
+        r"\b(typo|format|formatting|read.only|inspect|review|document|docs|"
+        r"errata|formato|lectura|revisar|documentaci[oó]n)\b",
+        prompt,
+    ):
+        decision = TierDecision(
+            "light", 0.90, False, "clear small read-only or edit task"
+        )
+    elif (
+        re.search(
+            r"\b(feature|refactor|test|implement|add|update|fix|"
+            r"funcionalidad|prueba|implementar|agregar|actualizar)\b",
+            prompt,
+        )
+        and len(prompt.split()) >= 4
+    ):
+        decision = TierDecision("medium", 0.80, False, "scoped implementation task")
+    else:
+        decision = TierDecision("medium", 0.55, False, "task scope is unclear")
+
+    if decision.confidence < confidence_threshold:
+        return TierDecision(
+            "heavy", decision.confidence, True, "low confidence: " + decision.reason
+        )
+    return decision
+
+
+def preference_gate(
+    task: DelegationTask, *, allowlist: Iterable[str], executor_available: bool
+) -> GateDecision:
+    """Decide dispatch/blocked/direct for ``task``; always returns a record."""
+    paths = [str(a) for a in allowlist]
+
+    def decide(status: str, reason: str) -> GateDecision:
+        record = DispatchRecord(
+            agent=task.agent,
+            route=task.route,
+            repo=task.repo,
+            cwd=task.cwd,
+            allowlist=paths,
+            reason=reason,
+            task_id=task.task_id,
+            attempt=0,
+        )
+        return GateDecision(status, reason, record)  # type: ignore[arg-type]
+
+    try:
+        check_scope(task.cwd, task.repo, paths)
+    except ScopeError as error:
+        return decide("blocked", error.reason)
+
+    authorized = bool(task.allow_direct_reason and task.allow_direct_reason.strip())
+    if task.allow_direct and not authorized:
+        return decide("blocked", "direct_without_recorded_authorization")
+    if task.prefer_delegate and not executor_available:
+        if task.allow_direct:
+            return decide("direct", f"direct_authorized: {task.allow_direct_reason}")
+        return decide("blocked", "no_executor_available")
+    return decide("dispatch", "dispatch")
+
+
+# --- bounded dispatcher -----------------------------------------------------
+
+
+CLAUDE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+CODEX_EFFORTS = frozenset({"minimal", "low", "medium", "high", "xhigh"})
+AGY_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+MUSE_EFFORTS = frozenset(
+    {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+)
+DEFAULT_TIMEOUT_S = 600
+STDIN_ROUTES = ("claude:", "codex:")
+JSON_OUTPUT_ROUTES = ("claude:", "opencode:", "agy:")
+
+
+def build_command(task: DelegationTask, cwd: str | os.PathLike[str]) -> list[str]:
+    """Build the CLI argv for ``task.route``; ``cwd`` is the *resolved* cwd.
+
+    Claude and codex receive the prompt on stdin (see ``dispatch``), never in
+    argv. opencode takes it as a positional message after ``--`` so it cannot
+    parse as a flag. agy requires a single attached ``--print=<prompt>``
+    argument. muse takes a positional prompt after its options. No route ever
+    adds a bypass/dangerous flag.
+    """
+    kind, _, spec = task.route.partition(":")
+    if spec.startswith("-"):  # a model must never parse as a CLI flag
+        raise ValueError(f"unknown route: {task.route}")
+    if kind == "claude" and spec:
+        model, _, effort = spec.partition(":")
+        if not model or (effort and effort not in CLAUDE_EFFORTS):
+            raise ValueError(f"unknown route: {task.route}")
+        flags = ["--effort", effort] if effort else []
+        return [
+            "claude", "--model", model, "--print", "--output-format", "json", *flags
+        ]  # fmt: skip
+    if kind == "codex" and spec:
+        model, _, effort = spec.partition(":")
+        if not model or (effort and effort not in CODEX_EFFORTS):
+            raise ValueError(f"unknown route: {task.route}")
+        config = ["-c", f"model_reasoning_effort={effort}"] if effort else []
+        return [
+            "codex", "exec", "--sandbox", "workspace-write", "-C", str(cwd),
+            "-m", model, *config, "-",
+        ]  # fmt: skip
+    if kind == "agy" and spec:
+        model, _, effort = spec.partition(":")
+        if not model or (effort and effort not in AGY_EFFORTS):
+            raise ValueError(f"unknown route: {task.route}")
+        flags = ["--effort", effort] if effort else []
+        return [
+            "agy", "--model", model, "--output-format", "json", *flags,
+            f"--print={task.prompt}",
+        ]  # fmt: skip
+    if kind == "muse" and spec:
+        model, separator, effort = spec.partition(":")
+        if (
+            not _ROUTE_RE.fullmatch(task.route)
+            or not model
+            or (separator and effort not in MUSE_EFFORTS)
+        ):
+            raise ValueError(f"unknown route: {task.route}")
+        flags = ["--reasoning-effort", effort] if effort else []
+        return [
+            "muse", "exec", "--json", "--model", model, *flags,
+            "--workspace", str(cwd), "--", task.prompt,
+        ]  # fmt: skip
+    if kind == "opencode" and spec:
+        model, _, effort = spec.partition(":")
+        variant = ["--variant", effort] if effort else []
+        return [
+            "opencode",
+            "run",
+            "-m",
+            model,
+            *variant,
+            "--dir",
+            str(cwd),
+            "--format",
+            "json",
+            "--",
+            task.prompt,
+        ]
+    raise ValueError(f"unknown route: {task.route}")
+
+
+# cmd.exe re-parses the arguments of .cmd/.bat files (BatBadBut), so a shim
+# such as npm's codex.cmd only gets arguments free of these characters.
+_CMD_SHIM_UNSAFE = frozenset('&|<>^%!"\r\n')
+
+
+def resolve_launcher(
+    argv: list[str],
+    *,
+    windows: bool = os.name == "nt",
+    which: Callable[[str], str | None] = shutil.which,
+) -> list[str]:
+    """Resolve ``argv[0]`` on Windows, where CreateProcess ignores PATHEXT.
+
+    POSIX argv is returned unchanged. An unresolvable CLI raises
+    FileNotFoundError and an unsafe argument to a .cmd/.bat shim raises
+    OSError; ``dispatch`` reports both as ``spawn_error``.
+    """
+    if not windows:
+        return argv
+    path = which(argv[0])
+    if path is None:
+        raise FileNotFoundError(argv[0])
+    if path.lower().endswith((".cmd", ".bat")) and any(
+        set(arg) & _CMD_SHIM_UNSAFE for arg in argv[1:]
+    ):
+        raise OSError(f"unsafe argument for cmd shim: {path}")
+    return [path, *argv[1:]]
+
+
+def spawn(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+    """The real ``run`` for ``main``: ``subprocess.run`` on a resolved argv.
+
+    Text mode decodes as UTF-8 (the CLIs' output); Windows' locale default
+    (cp1252) raised UnicodeDecodeError in the reader thread.
+    """
+    if kwargs.get("text"):
+        kwargs.setdefault("encoding", "utf-8")
+        kwargs.setdefault("errors", "replace")
+    return subprocess.run(resolve_launcher(command), **kwargs)
+
+
+@dataclass(frozen=True)
+class DispatchResult:
+    status: Literal["ok", "blocked", "failed", "no_go", "budget_exceeded"]
+    attempts: int
+    records: tuple[DispatchRecord, ...]
+    output: str | None
+    reason: str
+
+
+def _reported_tokens(stdout: str | None) -> int | None:
+    try:
+        usage = json.loads(stdout or "").get("usage")
+        return int(usage["input_tokens"]) + int(usage["output_tokens"])
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def _classify_agy_output(stdout: str) -> Literal["ok", "malformed"]:
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return "malformed"
+    if not isinstance(data, dict) or data.get("status") != "SUCCESS":
+        return "malformed"
+    response = data.get("response")
+    if not isinstance(response, str) or not response.strip():
+        return "malformed"
+    return "ok"
+
+
+def _extract_text(stdout: str, result_key: str = "result") -> str:
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return stdout
+    if isinstance(data, dict) and isinstance(data.get(result_key), str):
+        return data[result_key]
+    return stdout
+
+
+def _extract_muse_text(stdout: str) -> str | None:
+    """Read the final answer from Muse JSONL; refuse missing or error results."""
+    answer = None
+    try:
+        for line in stdout.splitlines():
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                return None
+            if event.get("type") == "result":
+                if event.get("is_error") is True:
+                    return None
+                answer = event.get("result")
+    except ValueError:
+        return None
+    return answer if isinstance(answer, str) and answer.strip() else None
+
+
+def _write_text_atomic(dest: Path, text: str) -> None:
+    """Write ``text`` (UTF-8) to ``dest`` via a same-dir temp file and ``os.replace``."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, dest)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _dest_allowed(dest: Path, roots: Iterable[Path]) -> bool:
+    """True if ``dest`` stays inside one of ``roots`` after symlink resolution.
+
+    Refuses an existing symlink at ``dest`` (or a dangling one in its parent
+    chain). The deepest existing ancestor is resolved and the not-yet-created
+    tail appended, so a parent symlink escaping the roots is caught.
+    """
+    lexical = Path(os.path.abspath(dest))
+    if lexical.is_symlink():
+        return False
+    ancestor, tail = lexical, []
+    while not ancestor.exists():
+        if ancestor.is_symlink() or ancestor == ancestor.parent:
+            return False  # dangling symlink in the chain
+        tail.append(ancestor.name)
+        ancestor = ancestor.parent
+    resolved = ancestor.resolve().joinpath(*reversed(tail))
+    return any(resolved.is_relative_to(root.resolve()) for root in roots)
+
+
+def dispatch(
+    task: DelegationTask,
+    *,
+    allowlist: Iterable[str],
+    run: Callable[..., Any],
+    policy: FallbackPolicy = FallbackPolicy(),
+    budget: Budget,
+    log_path: Path,
+    doc_type: str | None = None,
+    require_citations: bool = False,
+    dest: Path | None = None,
+    startup_timeout_s: int | None = None,
+    timeout_s: int | None = None,
+    executor_available: bool = True,
+) -> DispatchResult:
+    """Run ``task`` with bounded retries, budget and per-attempt logging."""
+    total_timeout_s = (
+        timeout_s
+        if timeout_s is not None
+        else startup_timeout_s if startup_timeout_s is not None else DEFAULT_TIMEOUT_S
+    )
+    if total_timeout_s < 1:
+        raise ValueError("timeout must be positive")
+    paths = [str(a) for a in allowlist]
+    records: list[DispatchRecord] = []
+
+    def log(record: DispatchRecord) -> None:
+        records.append(record)
+        record.append_jsonl(log_path)
+
+    def result(status, output, reason) -> DispatchResult:
+        return DispatchResult(status, len(records), tuple(records), output, reason)
+
+    gate = preference_gate(task, allowlist=paths, executor_available=executor_available)
+    if gate.status != "dispatch":
+        log(gate.record)
+        return result("blocked", None, gate.reason)
+
+    if dest is not None:
+        try:
+            _, real_repo = check_scope(task.cwd, task.repo, paths)
+        except ScopeError as error:
+            log(replace(gate.record, reason=error.reason))
+            return result("blocked", None, error.reason)
+        roots = (real_repo, CORE / ".frankenbrain" / "delegate-out")
+        if not _dest_allowed(dest, roots):
+            log(replace(gate.record, reason="dest_not_allowed"))
+            return result("blocked", None, "dest_not_allowed")
+
+    cap = policy.max_attempts + len(policy.alt_routes)
+    current, used, attempt = task, (task.route,), 0
+    estimate = estimate_tokens(task.prompt)
+    while True:
+        attempt += 1
+        if attempt > cap:
+            return result("failed", None, "attempt_cap_reached")
+        if budget.would_exceed(estimate):
+            reason = "budget_exceeded_before_launch"
+            log(
+                replace(
+                    gate.record, route=current.route, reason=reason, attempt=attempt
+                )
+            )
+            return result("budget_exceeded", None, reason)
+        started = time.monotonic()
+        stdout, stderr, code, timed_out = "", "", None, False
+        try:
+            real_cwd, _ = check_scope(current.cwd, current.repo, paths)
+            extra = (
+                {"input": current.prompt}
+                if current.route.startswith(STDIN_ROUTES)
+                else {}
+            )
+            done = guarded_run(
+                run,
+                build_command(current, real_cwd),
+                cwd=current.cwd,
+                repo=current.repo,
+                allowlist=paths,
+                timeout=total_timeout_s,
+                capture_output=True,
+                text=True,
+                **extra,
+            )
+            stdout, stderr, code = done.stdout or "", done.stderr or "", done.returncode
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        except ScopeError as error:
+            log(replace(gate.record, route=current.route, reason=error.reason))
+            return result("blocked", None, error.reason)
+        except OSError:
+            log(
+                replace(
+                    gate.record,
+                    route=current.route,
+                    reason="spawn_error",
+                    duration_s=round(time.monotonic() - started, 3),
+                    attempt=attempt,
+                )
+            )
+            return result("failed", None, "spawn_error")
+        # Claude/opencode/agy are launched with JSON output; `codex exec`
+        # prints its final message as plain text, so it is not JSON-checked,
+        # but it still must be non-empty and not an error payload.
+        json_out = code == 0 and current.route.startswith(JSON_OUTPUT_ROUTES)
+        kind = classify_failure(code, stderr, timed_out, stdout if json_out else None)
+        if kind == "ok" and current.route.startswith("codex:"):
+            kind = classify_plain_output(stdout)
+        if kind == "ok" and current.route.startswith("agy:"):
+            kind = _classify_agy_output(stdout)
+        if kind == "ok" and current.route.startswith("muse:"):
+            kind = "ok" if _extract_muse_text(stdout) is not None else "malformed"
+        reported = _reported_tokens(stdout)
+        budget = budget.charge(estimate, reported, failed=kind != "ok")
+        action = next_action(kind, attempt, policy, used) if kind != "ok" else None
+        reason = kind if action is None else f"{kind}/{action.kind}: {action.reason}"
+        log(
+            replace(
+                gate.record,
+                route=current.route,
+                reason=reason,
+                exit_status="timeout" if timed_out else code,
+                duration_s=round(time.monotonic() - started, 3),
+                tokens=budget.charges[-1][0],
+                tokens_estimated=reported is None,
+                attempt=attempt,
+            )
+        )
+        if action is None:
+            break
+        if action.kind == "stop":
+            return result("failed", None, reason)
+        if action.kind == "switch_route":
+            current = replace(current, route=action.route)
+            used += (action.route,)
+
+    result_key = "response" if current.route.startswith("agy:") else "result"
+    text = (
+        _extract_muse_text(stdout)
+        if current.route.startswith("muse:")
+        else _extract_text(stdout, result_key)
+    )
+    if doc_type is not None:
+        if dest is not None:
+            verdict = persist_if_valid(text, dest, doc_type, require_citations, attempt)
+        else:
+            verdict = validate_output(text, doc_type, require_citations, attempt)
+        if not verdict.ok:
+            return result("no_go", None, "no_go: " + ", ".join(verdict.errors))
+    elif dest is not None:
+        _write_text_atomic(dest, text)
+    return result("ok", text, "ok")
+
+
+# --- CLI --------------------------------------------------------------------
+
+CORE = Path(__file__).resolve().parents[1]
+EXIT_CODES = {"ok": 0, "blocked": 3, "failed": 4, "no_go": 5, "budget_exceeded": 6}
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="fbk-delegate", description=__doc__)
+    p.add_argument("--task-id", required=True)
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--prompt")
+    group.add_argument("--prompt-file")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--cwd", required=True)
+    p.add_argument("--route", required=True)
+    p.add_argument("--budget", type=int, required=True)
+    p.add_argument("--max-attempts", type=int, default=2)
+    p.add_argument("--alt-route", action="append", default=[])
+    p.add_argument("--allow-direct-reason")
+    p.add_argument("--doc-type")
+    p.add_argument("--require-citations", action="store_true")
+    p.add_argument("--dest")
+    p.add_argument(
+        "--timeout", type=int, help="total execution timeout in seconds (default: 600)"
+    )
+    p.add_argument("--startup-timeout", type=int, help="legacy alias for --timeout")
+    p.add_argument("--log", default=str(CORE / ".frankenbrain/delegate.jsonl"))
+    return p
+
+
+def _emit(
+    status: str, attempts: int, reason: str, route: str, output: str | None = None
+) -> int:
+    summary = {"status": status, "attempts": attempts, "reason": reason, "route": route}
+    if output is not None:
+        summary["output"] = output
+    print(json.dumps(summary))
+    return EXIT_CODES[status]
+
+
+_ROUTE_SPEC = r"[A-Za-z0-9][A-Za-z0-9._/-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?"
+_MUSE_ROUTE_SPEC = (
+    r"[A-Za-z0-9][A-Za-z0-9._/-]*"
+    r"(:none|:minimal|:low|:medium|:high|:xhigh|:max|:ultra)?"
+)
+_ROUTE_RE = re.compile(
+    rf"^((claude|codex|opencode|agy):{_ROUTE_SPEC}|muse:{_MUSE_ROUTE_SPEC})$"
+)
+_MIN_ALLOW_PARTS = 3  # "/", "mnt", "a": rejects "/" and one-level roots
+
+
+def _config_path() -> Path | None:
+    """Trusted config path: FBK_DELEGATE_CONFIG only if inside CORE, else default."""
+    env = os.environ.get("FBK_DELEGATE_CONFIG")
+    if not env:
+        return CORE / "config/delegate.toml"
+    resolved = Path(env).resolve()
+    return resolved if resolved.is_relative_to(CORE.resolve()) else None
+
+
+def _valid_allow_entry(entry: Any) -> bool:
+    if not isinstance(entry, str) or not os.path.isabs(entry):
+        return False
+    path = Path(entry)
+    if str(path.resolve()) != entry or len(path.parts) < _MIN_ALLOW_PARTS:
+        return False
+    # Never an ancestor of (or equal to) the user's home or CORE's parent.
+    guarded = (Path.home().resolve(), CORE.resolve().parent)
+    return not any(g.is_relative_to(path) for g in guarded)
+
+
+def _validate_config(
+    config: dict[str, Any], *, windows: bool = os.name == "nt"
+) -> tuple[list[str], list[str]]:
+    # Windows reads [windows].allowlist when present (POSIX paths cannot match
+    # there); POSIX ignores that table. Same fail-closed validation either way.
+    scope = config.get("windows", config) if windows else config
+    if not isinstance(scope, dict):
+        raise ValueError("config types")
+    allowlist, alt = scope.get("allowlist"), config.get("alt_routes", [])
+    if not isinstance(allowlist, list) or not isinstance(alt, list):
+        raise ValueError("config types")
+    if not allowlist or not all(_valid_allow_entry(a) for a in allowlist):
+        raise ValueError("allowlist")
+    if not all(isinstance(r, str) and _ROUTE_RE.match(r) for r in alt):
+        raise ValueError("alt_routes")
+    return allowlist, alt
+
+
+def main(argv: list[str] | None = None, *, run: Callable[..., Any] = spawn) -> int:
+    args = _parser().parse_args(argv)
+    if args.max_attempts < 1:
+        return _emit("blocked", 0, "invalid_input: max_attempts", args.route)
+    config_path = _config_path()
+    if config_path is None:
+        return _emit("blocked", 0, "config_untrusted", args.route)
+    try:
+        with open(config_path, "rb") as handle:
+            config = tomllib.load(handle)
+    except OSError:
+        return _emit("blocked", 0, "config_missing", args.route)
+    except tomllib.TOMLDecodeError:
+        return _emit("blocked", 0, "config_invalid", args.route)
+    try:
+        allowlist, alt_routes = _validate_config(config)
+    except ValueError:
+        return _emit("blocked", 0, "config_invalid", args.route)
+    if any(r not in alt_routes for r in args.alt_route):
+        return _emit("blocked", 0, "alt_route_not_authorized", args.route)
+    prompt = args.prompt
+    if prompt is None:
+        try:
+            prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            reason = f"invalid_input: prompt_file ({type(error).__name__})"
+            return _emit("blocked", 0, reason, args.route)
+    agent = args.route.partition(":")[0]
+    task = DelegationTask(
+        task_id=args.task_id,
+        prompt=prompt,
+        repo=args.repo,
+        cwd=args.cwd,
+        agent=agent,
+        route=args.route,
+        allow_direct=bool(args.allow_direct_reason),
+        allow_direct_reason=args.allow_direct_reason,
+    )
+    policy = FallbackPolicy(
+        max_attempts=args.max_attempts,
+        alt_routes=tuple(args.alt_route or alt_routes),
+    )
+    try:
+        outcome = dispatch(
+            task,
+            allowlist=allowlist,
+            run=run,
+            policy=policy,
+            budget=Budget(args.budget),
+            log_path=Path(args.log),
+            doc_type=args.doc_type,
+            require_citations=args.require_citations,
+            dest=Path(args.dest) if args.dest else None,
+            startup_timeout_s=args.startup_timeout,
+            timeout_s=args.timeout,
+        )
+    except ValueError as error:
+        return _emit("blocked", 0, f"invalid_input: {error}", args.route)
+    except OSError as error:
+        return _emit("failed", 0, f"io_error: {type(error).__name__}", args.route)
+    return _emit(
+        outcome.status,
+        outcome.attempts,
+        outcome.reason,
+        args.route,
+        outcome.output if args.dest is None else None,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

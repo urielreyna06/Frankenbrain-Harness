@@ -1,0 +1,39 @@
+.obsidian/
+.claude/
+.claudian/
+Claude_Sessions/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Telemetry is not durable memory (03_phase_0_telemetry_contract).
+# Reconstructible, aggregatable, discardable -- it must not enter the vault history.
+.frankenbrain/
+30_Skills/usage.jsonl
+
+
+
+
+# Ignore Smart Environment folder
+.smart-env
+
+# Memoria personal y notas por maquina (se conservan en disco local, nunca en remoto)
+20_Checkpoints/*
+!20_Checkpoints/README.md
+00_Frankenbrain/*
+!00_Frankenbrain/README.md
+copilot/*
+!copilot/README.md
+Dashboards/*
+!Dashboards/README.md
+00_System/topicos2-context.md
+00_System/claude-memory-export.md
+00_System/active-projects.md
+00_System/session-pack.md
+00_System/repos-checklist.md
+00_System/thermal-diagnosis.md
+00_System/linux-migration.md
+00_System/project-context.md
+00_System/backlog.md
+00_System/handoff-local-runtime.md
+00_System/llm-skills-archive/

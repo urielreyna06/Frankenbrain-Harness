@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# SessionEnd / PreCompact / Stop hook: capture learning candidates.
+#
+# Reads the hook JSON from stdin and hands it to `python -m src.learning_capture`
+# running detached in the background, so closing the session is never blocked.
+# Output goes to $FBK_STATE_DIR/learning-capture.log. Exits 0 on every path.
+#
+# Governance: the Python side only appends candidates to the inbox outside the
+# vault. It never writes memory or rules; promotion stays with the operator.
+
+set -u
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+STATE_DIR="${FBK_STATE_DIR:-$HOME/.local/state/frankenbrain}"
+mkdir -p "$STATE_DIR" 2>/dev/null || exit 0
+LOG="$STATE_DIR/learning-capture.log"
+
+payload="$(cat 2>/dev/null || true)"
+[[ -n "$payload" ]] || exit 0
+
+CORE="${FRANKENBRAIN_CORE:-$ROOT}"
+run=()
+native=0
+case "$(uname -s 2>/dev/null)" in
+    MINGW* | MSYS* | CYGWIN*)
+        if [[ -r "$ROOT/hooks/native-python" ]]; then
+            source "$ROOT/hooks/native-python"
+            if prepare_native_python "$CORE"; then
+                run=(run_native_python src.learning_capture)
+                native=1
+            fi
+        fi
+        ;;
+esac
+if [[ ${#run[@]} -eq 0 ]]; then
+    py="$(command -v python3 || command -v python || true)"
+    [[ -n "$py" ]] || exit 0
+    export PYTHONPATH="$CORE"
+    run=("$py" -m src.learning_capture)
+fi
+
+if [[ $native -eq 1 ]] && command -v powershell.exe >/dev/null 2>&1; then
+    # Git Bash kills background children when the parent bash exits. Hand the
+    # job to a native hidden process instead: the payload goes through a file
+    # and a one-shot .cmd does the redirection (append to the log) and cleanup.
+    payload_file="$STATE_DIR/learning-payload.$$.json"
+    runner="$STATE_DIR/learning-run.$$.cmd"
+    # One cygpath call: each fork costs ~150 ms and the hook must stay fast.
+    mapfile -t wp < <(cygpath -w "$STATE_DIR" "$payload_file" "$runner" "$LOG" "$NATIVE_PYTHON")
+    w_state="${wp[0]}" w_payload="${wp[1]}" w_runner="${wp[2]}"
+    w_log="${wp[3]}" w_python="${wp[4]}"
+    printf '%s' "$payload" >"$payload_file" 2>/dev/null || exit 0
+    {
+        printf '@echo off\r\n'
+        printf 'set "PYTHONPATH=%s"\r\n' "$NATIVE_CORE"
+        printf 'set "PYTHONSAFEPATH=1"\r\n'
+        printf 'set "PYTHONUTF8=1"\r\n'
+        printf 'set "FRANKENBRAIN_CORE=%s"\r\n' "$NATIVE_CORE"
+        printf 'set "FBK_STATE_DIR=%s"\r\n' "$w_state"
+        printf '"%s" -P -m src.learning_capture < "%s" >> "%s" 2>&1\r\n' \
+            "$w_python" "$w_payload" "$w_log"
+        printf 'del "%s"\r\n' "$w_payload"
+        printf '(goto) 2>nul & del "%%~f0"\r\n'
+    } >"$runner" 2>/dev/null || exit 0
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile \
+        -NonInteractive -Command \
+        "Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/c','\"$w_runner\"'" \
+        </dev/null >/dev/null 2>&1 || true
+    exit 0
+fi
+
+(
+    printf '%s' "$payload" | "${run[@]}" >>"$LOG" 2>&1
+) </dev/null >/dev/null 2>&1 &
+disown 2>/dev/null || true
+exit 0

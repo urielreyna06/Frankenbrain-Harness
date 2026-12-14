@@ -1,0 +1,23 @@
+# Template: proposal only. Adding this to .github/workflows/ is an operator decision.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt  # must include pinned black==26.5.1
+      - run: black --check src tests
+      - run: pytest tests/ -q

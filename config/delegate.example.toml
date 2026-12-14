@@ -1,0 +1,14 @@
+# fbk-delegate policy template.
+# Copy to config/delegate.toml and replace placeholders with your local repo paths.
+# Missing config/delegate.toml => blocked (fail closed).
+
+allowlist = [
+  "/path/to/your/frankenbrain",
+]
+alt_routes = []
+
+# Native Windows: used instead of the POSIX allowlist when os.name == "nt".
+[windows]
+allowlist = [
+  'C:\dev\frankenbrain',
+]

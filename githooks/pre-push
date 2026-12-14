@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Local CI gate: runs `python -m src.local_ci --fast` before every push.
+# Install once per clone:  git config core.hooksPath githooks
+# Conscious escape:        git push --no-verify
+set -u
+
+ROOT="$(git rev-parse --show-toplevel)" || exit 1
+cd "$ROOT" || exit 1
+
+PY="${FRANKENBRAIN_PYTHON:-}"
+if [ -z "$PY" ]; then
+    for cand in .venv/bin/python .venv/Scripts/python.exe python3 python; do
+        if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
+            PY="$cand"
+            break
+        fi
+    done
+fi
+if [ -z "$PY" ]; then
+    echo "pre-push: no Python found (set FRANKENBRAIN_PYTHON). Push blocked." >&2
+    echo "pre-push: to skip consciously: git push --no-verify" >&2
+    exit 1
+fi
+
+echo "pre-push: running local CI gate ($PY -m src.local_ci --fast)" >&2
+if ! "$PY" -m src.local_ci --fast >&2; then
+    echo "pre-push: local CI FAILED. Push blocked." >&2
+    echo "pre-push: fix the failures above, or skip consciously with: git push --no-verify" >&2
+    exit 1
+fi
+echo "pre-push: local CI passed." >&2

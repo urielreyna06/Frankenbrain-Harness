@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# SessionStart hook shared by the Claude Code, Codex and Muse Code plugins.
+#
+# Prints the Frankenbrain bootstrap as hook JSON (src/session_bootstrap.py).
+# Exits 0 on every path: a hook that breaks the session it starts is worse than
+# no bootstrap, so any problem degrades to a one-line notice in the context.
+#
+# Git Bash/MSYS/Cygwin prefer the live core's native Windows Python. WSL is
+# retained only when that interpreter is absent; bootstrap errors remain notices.
+#
+# Installed plugins run from a copy in the harness's plugin cache. That copy
+# holds a frozen vault, so it must never answer for memory. The live core comes
+# from FRANKENBRAIN_CORE (FRANKENBRAIN_WSL_CORE for the WSL fallback) or, because Muse
+# Code clears hook environments, from the one-line pointer file
+# ${XDG_CONFIG_HOME:-~/.config}/frankenbrain/core. A cache copy with neither
+# only reports the gap.
+
+set -u
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+POINTER_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/frankenbrain/core"
+POINTER=""
+[[ -r "$POINTER_FILE" ]] && POINTER="$(head -n 1 "$POINTER_FILE" | tr -d '\r')"
+
+fallback() {
+    local reason="$1"
+    reason="${reason//\\/\\\\}"
+    reason="${reason//\"/\\\"}"
+    reason="${reason//$'\n'/\\n}"
+    reason="${reason//$'\r'/\\r}"
+    reason="${reason//$'\t'/\\t}"
+    printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Frankenbrain bootstrap unavailable: %s"}}\n' "$reason"
+    exit 0
+}
+
+CONFIGURED="${FRANKENBRAIN_CORE:-$POINTER}"
+
+if [[ -z "$CONFIGURED" && -z "${FRANKENBRAIN_WSL_CORE:-}" && "$ROOT" == */plugins/cache/* ]]; then
+    fallback "this hook runs from a plugin cache copy; write the core path to $POINTER_FILE (the native core path on Windows) so it reads the live vault"
+fi
+
+case "$(uname -s 2>/dev/null)" in
+    MINGW* | MSYS* | CYGWIN*)
+        [[ -r "$ROOT/hooks/native-python" ]] || fallback "native Python adapter missing"
+        source "$ROOT/hooks/native-python"
+        CORE="${CONFIGURED:-$ROOT}"
+        prepare_native_python "$CORE"
+        native_status=$?
+        if [[ $native_status -eq 0 ]]; then
+            launcher="& '$NATIVE_CORE\bin\fbk.ps1'"
+            out="$(run_native_python src.session_bootstrap --format hook --launcher "$launcher" 2>/dev/null)"
+        elif [[ $native_status -eq 1 ]] && command -v wsl.exe >/dev/null 2>&1; then
+            WSL_ROOT="$(resolve_wsl_core "$CORE")" || fallback "WSL core path unavailable"
+            launcher="wsl.exe -e bash $WSL_ROOT/bin/fbk"
+            harness="${FRANKENBRAIN_HARNESS:-claude-desktop-windows}"
+            out="$(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' wsl.exe -e bash "$WSL_ROOT/bin/fbk" session_bootstrap --format hook --harness "$harness" --launcher "$launcher" 2>/dev/null)"
+        else
+            fallback "native Python and WSL unavailable, or cygpath failed"
+        fi
+        ;;
+    *)
+        ROOT="${CONFIGURED:-$ROOT}"
+        out="$(bash "$ROOT/bin/fbk" session_bootstrap --format hook 2>/dev/null)"
+        ;;
+esac
+
+[[ -n "${out:-}" ]] || fallback "session_bootstrap failed; run $ROOT/bin/fbk status"
+
+# Append the pending-learnings notice (no-op when the inbox is empty). Any
+# failure keeps the bootstrap output untouched.
+if [[ -n "${NATIVE_PYTHON:-}" ]]; then
+    aug="$(printf '%s' "$out" | run_native_python src.learning_capture --augment-hook 2>/dev/null)"
+else
+    py="$(command -v python3 || command -v python || true)"
+    aug=""
+    [[ -n "$py" ]] && aug="$(printf '%s' "$out" | PYTHONPATH="$ROOT" "$py" -m src.learning_capture --augment-hook 2>/dev/null)"
+fi
+[[ -n "${aug:-}" ]] && out="$aug"
+printf '%s\n' "$out"
+exit 0

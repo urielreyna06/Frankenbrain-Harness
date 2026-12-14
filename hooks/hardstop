@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Resolve the live core before invoking the PreToolUse hard stop.
+set -u
+
+harness="${1:-}"
+root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+pointer_file="${XDG_CONFIG_HOME:-$HOME/.config}/frankenbrain/core"
+pointer=""
+[[ -r "$pointer_file" ]] && pointer="$(head -n 1 "$pointer_file" | tr -d '\r')"
+
+missing_core() {
+    local action="ask"
+    local reason="${1:-Live core is not configured. Configure the Frankenbrain core before running this hook.}"
+    if [[ "${FBK_LANE_MODE:-attended}" == "unattended" || "$harness" == "codex" ]]; then
+        action="deny"
+    fi
+    if [[ "$harness" == "claude" ]]; then
+        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' "$action" "$reason"
+    else
+        printf '{"permissionDecision":"%s","permissionDecisionReason":"%s"}\n' "$action" "$reason"
+    fi
+}
+
+# A failed core is a decision, not a pass: Claude Code treats a non-zero exit
+# as non-blocking and would let the tool through.
+emit() {
+    local out rc
+    out="$("$@")"
+    rc=$?
+    if [[ $rc -ne 0 ]]; then
+        missing_core "The Frankenbrain core failed to run the hard stop (exit $rc). Check the core path and its src.hardstop module."
+        return
+    fi
+    [[ -n "$out" ]] && printf '%s\n' "$out"
+    return 0
+}
+
+case "$(uname -s 2>/dev/null)" in
+    MINGW* | MSYS* | CYGWIN*)
+        core="${FRANKENBRAIN_CORE:-${pointer:-$root}}"
+        if [[ "$root" == */plugins/cache/* && -z "${FRANKENBRAIN_CORE:-$pointer}" && -z "${FRANKENBRAIN_WSL_CORE:-}" ]]; then
+            missing_core
+            exit 0
+        fi
+        if [[ ! -r "$root/hooks/native-python" ]]; then
+            missing_core "The core native Python adapter is missing."
+            exit 0
+        fi
+        source "$root/hooks/native-python"
+        prepare_native_python "$core"
+        native_status=$?
+        if [[ $native_status -eq 0 ]]; then
+            emit run_native_python src.hardstop --harness "$harness"
+        elif [[ $native_status -eq 1 ]] && command -v wsl.exe >/dev/null 2>&1; then
+            wsl_core="$(resolve_wsl_core "$core")" || { missing_core; exit 0; }
+            emit env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' wsl.exe -e env "PYTHONPATH=$wsl_core" PYTHONSAFEPATH=1 python3 -m src.hardstop --harness "$harness"
+        else
+            missing_core "The core hard stop has no usable native Python or WSL engine, or path conversion failed."
+        fi
+        ;;
+    *)
+        core="${FRANKENBRAIN_CORE:-$pointer}"
+        if [[ -z "$core" ]]; then
+            if [[ "$root" == */plugins/cache/* ]]; then
+                missing_core
+                exit 0
+            fi
+            core="$root"
+        fi
+        # PYTHONSAFEPATH keeps a project's own src/ package in the cwd from
+        # shadowing the core's src.hardstop.
+        emit env PYTHONPATH="$core" PYTHONSAFEPATH=1 "${FRANKENBRAIN_PYTHON:-python3}" -P -m src.hardstop --harness "$harness"
+        ;;
+esac

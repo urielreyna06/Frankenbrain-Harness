@@ -1,0 +1,41 @@
+# Entorno virtual
+.venv/
+
+# Cachés de Python
+__pycache__/
+*.pyc
+
+# Archivos de editor
+.vscode/
+.idea/
+*.swp
+
+# Ajustes por máquina (los comandos de .claude/ sí se versionan)
+.claude/settings.local.json
+
+# Config local con rutas por máquina (issue #1 core): nunca se versiona.
+# Sólo el .env.skills.example (plantilla) se trackea.
+.env.skills
+.env
+.env.*
+!.env.skills.example
+!.env.example
+.openrouter-quota.json
+
+# Artefactos derivados de NaVi (spec-knowledge-graph SS5/SS9): caché
+# reconstruible y desechable, nunca entra en la historia (igual que el vault).
+.frankenbrain/
+
+# Snapshots temporales generados por Playwright CLI.
+.playwright-cli/
+
+# Grafo derivado de graphify (regenerable con: graphify update .)
+graphify-out/
+
+# Salidas locales temporales y healthchecks de upstreams
+tmp/
+debug.log
+docs/healthchecks/upstreams/
+
+# Config local de delegacion con rutas por maquina (solo .example se versiona)
+config/delegate.toml

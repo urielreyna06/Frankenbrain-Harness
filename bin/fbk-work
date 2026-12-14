@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run one attended, workload-routed Claude task from the live FBK core.
+set -euo pipefail
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CORE="${FRANKENBRAIN_CORE:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}"
+PYTHON_BIN="${FRANKENBRAIN_PYTHON:-$CORE/.venv/bin/python}"
+PYTHONPATH="$CORE${PYTHONPATH:+:$PYTHONPATH}" exec "$PYTHON_BIN" -P -m src.workload_run "$@"

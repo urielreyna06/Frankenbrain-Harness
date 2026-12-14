@@ -1,0 +1,36 @@
+{
+  "name": "frankenbrain",
+  "version": "0.1.0",
+  "description": "Frankenbrain workspace plugin: Obsidian vault bridges, skills, agents, and a verified bootstrap for the memory layer",
+  "author": {
+    "name": "urielreyna06",
+    "url": "https://github.com/urielreyna06"
+  },
+  "repository": "https://github.com/urielreyna06/frankenbrain-core",
+  "keywords": [
+    "skills",
+    "agents",
+    "vault",
+    "obsidian",
+    "memory",
+    "workflow",
+    "bridges"
+  ],
+  "agents": [
+    "./vault/30_Skills/agents/ci.md",
+    "./vault/30_Skills/agents/coder.md",
+    "./vault/30_Skills/agents/debugger.md",
+    "./vault/30_Skills/agents/doc-drift.md",
+    "./vault/30_Skills/agents/incident-investigator.md",
+    "./vault/30_Skills/agents/mentor.md",
+    "./vault/30_Skills/agents/planner.md",
+    "./vault/30_Skills/agents/python-reviewer.md",
+    "./vault/30_Skills/agents/study-coach.md"
+  ],
+  "skills": ["./vault/30_Skills/skills/"],
+  "commands": [
+    "./.claude/commands/resume.md",
+    "./.claude/commands/checkpoint.md",
+    "./.claude/commands/handoff.md"
+  ]
+}

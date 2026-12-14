@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Run a Frankenbrain bridge from any working directory.
+#
+# The caller's directory is kept, so relative arguments mean what the caller
+# expects. `python -P` stops a `src/` package in that directory from shadowing
+# the core's `src/`; PYTHONPATH points at the core instead.
+
+set -u -o pipefail
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CORE="${FRANKENBRAIN_CORE:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}"
+PYTHON_BIN="${FRANKENBRAIN_PYTHON:-$CORE/.venv/bin/python}"
+
+usage() {
+    cat <<EOF
+Usage: fbk <bridge> [arguments...]
+       fbk root
+
+Runs \`python -m src.<bridge>\` from the Frankenbrain core at $CORE.
+
+Examples:
+  fbk status
+  fbk route --prompt 'revisar links rotos del vault' --json
+  fbk ci --fast --json
+  fbk read_note 00_System/session-pack.md
+  fbk list_notes 20_Checkpoints
+  fbk session_bootstrap --format text
+
+Environment overrides:
+  FRANKENBRAIN_CORE    core repository path
+  FRANKENBRAIN_PYTHON  Python interpreter (default: <core>/.venv/bin/python)
+EOF
+}
+
+fail() {
+    printf 'fbk: %s\n' "$1" >&2
+    exit 2
+}
+
+case "${1:-}" in
+    "" | -h | --help)
+        usage
+        exit 0
+        ;;
+    root)
+        printf '%s\n' "$CORE"
+        exit 0
+        ;;
+esac
+
+bridge="$1"
+shift
+
+if [[ "$bridge" == route ]]; then
+    bridge=skill_router
+elif [[ "$bridge" == ci ]]; then
+    bridge=local_ci
+elif [[ "$bridge" == quota ]]; then
+    bridge=quota_status
+fi
+
+[[ "$bridge" =~ ^[a-z][a-z0-9_]*$ ]] || fail "invalid bridge name: $bridge"
+[[ -f "$CORE/src/$bridge.py" ]] || fail "unknown bridge: $bridge (see $CORE/docs/GUIDE.md)"
+[[ -x "$PYTHON_BIN" ]] || fail "python not found: $PYTHON_BIN (run $CORE/bootstrap.sh)"
+
+PYTHONPATH="$CORE${PYTHONPATH:+:$PYTHONPATH}" exec "$PYTHON_BIN" -P -m "src.$bridge" "$@"

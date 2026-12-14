@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# PostToolUse(Skill) hook: record a skill_fire event.
+#
+# Reads the hook JSON from stdin and pipes it to `python -m src.skill_usage_hook`
+# with SKILLS_LOG_PATH in the state dir. Synchronous (the module is a single
+# append). On Windows (Git Bash/MSYS) it uses the native Python, never `python3`
+# (the Microsoft Store alias). Exits 0 on every path.
+
+set -u
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+STATE_DIR="${FBK_STATE_DIR:-$HOME/.local/state/frankenbrain}"
+mkdir -p "$STATE_DIR" 2>/dev/null || exit 0
+LOG="${SKILLS_LOG_PATH:-$STATE_DIR/usage.jsonl}"
+
+payload="$(cat 2>/dev/null || true)"
+[[ -n "$payload" ]] || exit 0
+
+CORE="${FRANKENBRAIN_CORE:-$ROOT}"
+run=()
+case "$(uname -s 2>/dev/null)" in
+    MINGW* | MSYS* | CYGWIN*)
+        if [[ -r "$ROOT/hooks/native-python" ]]; then
+            source "$ROOT/hooks/native-python"
+            if prepare_native_python "$CORE"; then
+                LOG="$(cygpath -w "$LOG")" || exit 0
+                run=(run_native_python src.skill_usage_hook)
+            fi
+        fi
+        ;;
+esac
+if [[ ${#run[@]} -eq 0 ]]; then
+    py="$(command -v python3 || command -v python || true)"
+    [[ -n "$py" ]] || exit 0
+    export PYTHONPATH="$CORE"
+    run=("$py" -m src.skill_usage_hook)
+fi
+
+printf '%s' "$payload" | SKILLS_LOG_PATH="$LOG" "${run[@]}" >/dev/null 2>&1 || true
+exit 0

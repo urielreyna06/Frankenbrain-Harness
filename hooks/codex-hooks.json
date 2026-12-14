@@ -1,0 +1,56 @@
+{
+  "description": "Frankenbrain Codex hooks: inject the session bootstrap.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$PLUGIN_ROOT/hooks/codex_hook.py\" hardstop codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$PLUGIN_ROOT/hooks/codex_hook.py\" session-start"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$PLUGIN_ROOT/hooks/codex_hook.py\" ci-check",
+            "timeout": 240
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$PLUGIN_ROOT/hooks/codex_hook.py\" ci-check",
+            "timeout": 360
+          },
+          {
+            "type": "command",
+            "command": "python \"$PLUGIN_ROOT/hooks/codex_hook.py\" learning-capture",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
