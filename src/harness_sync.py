@@ -189,7 +189,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.tag:
             _git(args.mirror, "tag", args.tag)
         if args.push:
-            _git(args.mirror, "push", "--follow-tags")
+            _git(args.mirror, "push")
+            if args.tag:
+                _git(args.mirror, "push", "origin", args.tag)
         return 0
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
         print(f"harness sync failed: {exc}", file=sys.stderr)

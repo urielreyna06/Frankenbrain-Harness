@@ -25,9 +25,13 @@ if (-not (Test-Path (Join-Path $mirror '.git'))) {
 }
 
 $env:PYTHONUTF8 = '1'
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $dryOut = & $py -m src.harness_sync --core $root --mirror $mirror --dry-run 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-SyncLog "FAIL dry-run exit=$LASTEXITCODE out=$($dryOut -join ' | ')"
+$dryExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($dryExit -ne 0) {
+    Write-SyncLog "FAIL dry-run exit=$dryExit out=$($dryOut -join ' | ')"
     exit 1
 }
 
@@ -49,9 +53,13 @@ if ($tags) {
 
 $coreSha = (git -C $root rev-parse --short HEAD 2>$null).Trim()
 $msg = "chore(sync): auto-sync $nextTag from core @ $coreSha"
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $syncOut = & $py -m src.harness_sync --core $root --mirror $mirror --commit $msg --tag $nextTag --push 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-SyncLog "FAIL sync exit=$LASTEXITCODE tag=$nextTag out=$($syncOut -join ' | ')"
+$syncExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($syncExit -ne 0) {
+    Write-SyncLog "FAIL sync exit=$syncExit tag=$nextTag out=$($syncOut -join ' | ')"
     exit 1
 }
 
