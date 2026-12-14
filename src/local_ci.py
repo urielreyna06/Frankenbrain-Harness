@@ -212,7 +212,13 @@ def run_checks(repo: Path, vault: Path, mode: str) -> list[Check]:
     return checks
 
 
+def _safe_stdout() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+
+
 def _print_table(checks: list[Check], mode: str) -> None:
+    _safe_stdout()
     print(f"Local CI ({mode})")
     print(f"{'CHECK':<16} STATUS")
     for check in checks:
@@ -248,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     selected_mode = "full" if args.full else "fast"
     checks = run_checks(repo, vault, selected_mode)
     ok = all(check.status not in ("FAIL", "NO_COVERAGE") for check in checks)
+    _safe_stdout()
     if args.json:
         print(
             json.dumps(

@@ -24,6 +24,7 @@ _PORTABLE_FILES = (
     "requirements.txt",
     ".env.example",
     ".env.skills.example",
+    "assets/banner.svg",
     "config/delegate.example.toml",
     "docs/TEAMMATE-SETUP.md",
     "docs/MIGRATION-FROM-CORE.md",
@@ -60,6 +61,8 @@ def build_sync_plan(core_root: Path) -> list[ExportItem]:
     by_dest = {item.dest: item for item in plan_export(core_root)}
 
     for rel in sorted(tracked):
+        if rel == "docs/README-HARNESS.md":
+            by_dest["README.md"] = ExportItem(core_root / rel, "README.md")
         if rel in _PORTABLE_FILES or any(
             rel.startswith(prefix) for prefix in _PORTABLE_DIRS
         ):
@@ -158,6 +161,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary = sync_to_mirror(args.core, args.mirror, dry_run=args.dry_run)
         print(", ".join(f"{key}={value}" for key, value in summary.items()))
         if args.dry_run or not args.commit:
+            return 0
+        if (
+            summary["added"] == 0
+            and summary["updated"] == 0
+            and summary["removed"] == 0
+        ):
             return 0
         _git(args.mirror, "add", "-A")
         findings, checked = privacy_guard.scan_repo(args.mirror)

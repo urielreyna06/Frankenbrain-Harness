@@ -19,7 +19,8 @@ TIMEOUT = 30
 PATH_PATTERN = re.compile(
     r"(?:FAILED\s+([^\s]+?\.py(?:::[^\s]+)?)|"
     r"would reformat\s+([^\s]+)|"
-    r'File\s+"([^"]+)")'
+    r'File\s+"([^"]+)"|'
+    r'"path"\s*:\s*"([^"]+)")'
 )
 
 

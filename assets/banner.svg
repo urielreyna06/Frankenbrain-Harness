@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="260" viewBox="0 0 1100 260" role="img" aria-label="FrankenBrain Core — bridges Python para memoria Obsidian auditable">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0f1a"/>
+      <stop offset="0.55" stop-color="#101528"/>
+      <stop offset="1" stop-color="#0b0f1a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6d5dff"/>
+      <stop offset="0.5" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="1100" height="260" fill="url(#bg)"/>
+  <g stroke="#232c47" stroke-width="1" opacity="0.5">
+    <path d="M0 65h1100M0 130h1100M0 195h1100M183 0v260M366 0v260M733 0v260M917 0v260"/>
+  </g>
+  <path d="M0 1h1100M0 259h1100" stroke="url(#accent)" stroke-width="3"/>
+  <g fill="none" stroke-linecap="round" stroke-width="2">
+    <path d="M756 72C800 72 800 40 846 40M756 188C800 188 800 220 846 220M870 130C940 130 980 170 1050 150" stroke="url(#accent)"/>
+    <path d="M846 40v180M870 130h-24" stroke="#a78bfa" opacity="0.55"/>
+    <circle cx="756" cy="72" r="6" fill="#0b0f1a" stroke="#22d3ee"/>
+    <circle cx="846" cy="40" r="5" fill="#22d3ee" stroke="#22d3ee"/>
+    <circle cx="756" cy="188" r="6" fill="#0b0f1a" stroke="#6d5dff"/>
+    <circle cx="846" cy="220" r="5" fill="#6d5dff" stroke="#6d5dff"/>
+    <circle cx="870" cy="130" r="5" fill="#a78bfa" stroke="#a78bfa"/>
+    <circle cx="1050" cy="150" r="5" fill="#a78bfa" stroke="#a78bfa"/>
+  </g>
+  <text x="60" y="126" font-family="'SF Mono','JetBrains Mono',Consolas,Menlo,monospace" font-size="52" font-weight="700" letter-spacing="-1" fill="#f4f6ff">
+    <tspan>Franken</tspan><tspan fill="#22d3ee">Brain</tspan><tspan font-size="30" fill="#a78bfa"> Core</tspan>
+  </text>
+  <text x="62" y="177" font-family="'SF Mono','JetBrains Mono',Consolas,Menlo,monospace" font-size="16" letter-spacing="2" fill="#aeb8d3">PYTHON ↔ OBSIDIAN · GIT COMO AUDITORÍA</text>
+</svg>

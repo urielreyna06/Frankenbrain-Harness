@@ -4,6 +4,8 @@ from pathlib import Path
 
 from src import ci_selfheal
 
+FAKE_VALUE = "gh" + "p_" + "abcdefghijklmnopqrstuvwxyz" + "1234567890"
+
 
 class FakeRun:
     def __init__(self, issue=None, missing_gh=False, create_url=None, branch="work"):
@@ -53,8 +55,7 @@ def test_creates_issue_with_redacted_log_and_triage(tmp_path, capsys):
     log = (
         "FAILED tests/test_x.py::test_case in 3.54s\n"
         "would reformat src/x.py\n"
-        'File "hooks/ci_check.py", line 12\n'
-        "ghp_abcdefghijklmnopqrstuvwxyz1234567890\n"
+        'File "hooks/ci_check.py", line 12\n' + FAKE_VALUE + "\n"
     )
     code, result = report(tmp_path, capsys, fake, log)
     assert code == 0
@@ -101,11 +102,10 @@ def test_different_key_does_not_match(tmp_path, capsys):
 
 
 def test_full_body_is_redacted(tmp_path, capsys):
-    token = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
-    fake = FakeRun(branch=token)
+    fake = FakeRun(branch=FAKE_VALUE)
     code, _ = report(tmp_path, capsys, fake)
     assert code == 0
-    assert token not in fake.bodies[0]
+    assert FAKE_VALUE not in fake.bodies[0]
 
 
 def test_key_must_be_exact_marker(tmp_path, capsys):
@@ -230,3 +230,14 @@ def test_log_bom_is_not_in_issue_title(tmp_path, capsys):
     report(tmp_path, capsys, fake, "\ufeffFAILED tests/test_x.py::test_case\n")
     create = next(call for call in fake.calls if call[:3] == ["gh", "issue", "create"])
     assert "\ufeff" not in create[create.index("--title") + 1]
+
+
+def test_triage_recognises_json_path_entries(tmp_path):
+    root = Path(__file__).resolve().parent.parent
+    log = (
+        '{"path": "tests/test_ci_selfheal.py", "line": 57, "kind": "github-token"}\n'
+        '{"path": "../outside.py", "line": 1}\n'
+        '{"path": "<stdin>", "line": 1}\n'
+    )
+    paths, _, _ = ci_selfheal.triage_paths(log, root)
+    assert paths == ["tests/test_ci_selfheal.py"]

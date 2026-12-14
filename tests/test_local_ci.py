@@ -283,3 +283,15 @@ def test_privacy_guard_check_is_wired_and_maps_exit_codes(
     code, report, st = _statuses(tmp_path / "fail", monkeypatch, capsys, fake_fail)
     assert st["privacy-guard"] == "FAIL"
     assert report["ok"] is False and code == 1
+
+
+def test_print_table_is_safe_on_cp1252_console(monkeypatch):
+    import io
+
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(local_ci.sys, "stdout", stream)
+    check = local_ci.Check("pytest", "FAIL", ["pytest"], "bad � — output", "fix it")
+    local_ci._print_table([check], "fast")
+    stream.flush()
+    assert b"bad" in raw.getvalue()
