@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="260" viewBox="0 0 1100 260" role="img" aria-label="FrankenBrain Core — bridges Python para memoria Obsidian auditable">
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="260" viewBox="0 0 1100 260" role="img" aria-label="FrankenBrain-Harness — bridges Python para memoria Obsidian auditable">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0b0f1a"/>
@@ -27,7 +27,7 @@
     <circle cx="1050" cy="150" r="5" fill="#a78bfa" stroke="#a78bfa"/>
   </g>
   <text x="60" y="126" font-family="'SF Mono','JetBrains Mono',Consolas,Menlo,monospace" font-size="52" font-weight="700" letter-spacing="-1" fill="#f4f6ff">
-    <tspan>Franken</tspan><tspan fill="#22d3ee">Brain</tspan><tspan font-size="30" fill="#a78bfa"> Core</tspan>
+    <tspan>Franken</tspan><tspan fill="#22d3ee">Brain</tspan><tspan font-size="30" fill="#a78bfa">-Harness</tspan>
   </text>
   <text x="62" y="177" font-family="'SF Mono','JetBrains Mono',Consolas,Menlo,monospace" font-size="16" letter-spacing="2" fill="#aeb8d3">PYTHON ↔ OBSIDIAN · GIT COMO AUDITORÍA</text>
 </svg>
