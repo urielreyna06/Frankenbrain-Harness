@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -71,3 +72,25 @@ def test_hidden_launcher_propagates_exit_code():
         timeout=60,
     )
     assert result.returncode == 7
+
+
+def test_hidden_launcher_delay_staggers_start():
+    """--delay N waits N seconds before launching, then still propagates."""
+    start = time.monotonic()
+    result = subprocess.run(
+        [
+            "wscript.exe",
+            "//B",
+            "//NoLogo",
+            str(ROOT / "bin/fbk-hidden.vbs"),
+            "--delay",
+            "2",
+            "powershell.exe",
+            "-NoProfile",
+            "-Command",
+            "exit 5",
+        ],
+        timeout=60,
+    )
+    assert result.returncode == 5
+    assert time.monotonic() - start >= 2
