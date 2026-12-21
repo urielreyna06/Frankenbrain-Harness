@@ -358,6 +358,15 @@ def write_note_file(
             f"Writing to plugin directory '{relative_parts[0]}' is not allowed: "
             f"'{relative_path}'."
         )
+    if (
+        len(relative_parts) >= 2
+        and relative_parts[0].casefold() == "copilot"
+        and relative_parts[1].casefold() == "skills"
+    ):
+        raise ValueError(
+            f"Writing to plugin directory 'copilot/skills' is not allowed: "
+            f"'{relative_path}'."
+        )
 
     # Everything from here to the replace runs under the writer lock. Checking
     # HEAD outside it would answer a question about a state that another

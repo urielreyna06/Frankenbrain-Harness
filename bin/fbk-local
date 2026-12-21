@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Local one-shot drafter: `fbk-local {commit,pr,changelog,summary} [options]`.
+# Thin wrapper over `fbk local_draft`; reads the diff from stdin or --diff-file.
+
+set -u -o pipefail
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+case "${1:-}" in
+    "" | -h | --help)
+        echo "Usage: fbk-local {commit|pr|changelog|summary} [--diff-file F] [--model M] [--timeout S] [--out F]"
+        echo "Reads a diff on stdin. Exit: 2 ollama unreachable, 3 invalid draft (use cloud model)."
+        exit 0
+        ;;
+esac
+
+exec "$SCRIPT_DIR/fbk" local_draft "$@"

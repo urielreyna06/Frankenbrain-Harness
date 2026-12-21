@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# EXAMPLE prepare-commit-msg hook -- NOT installed. See docs/local-draft.md.
+#
+# Pre-fills the message with a local-model draft ONLY for a plain `git commit`
+# (no -m/-F/merge/squash/amend source). The editor still opens, so a human
+# reviews and edits. Any error is swallowed: the hook always exits 0.
+
+MSG_FILE="${1:-}"
+SOURCE="${2:-}"
+
+[ -n "$MSG_FILE" ] && [ -z "$SOURCE" ] || exit 0
+
+HOOK_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null)" || exit 0
+FBK_LOCAL="$(dirname "$HOOK_PATH")/../bin/fbk-local"
+[ -x "$FBK_LOCAL" ] || exit 0
+
+# Keep git's own comment template; only act if the user has typed nothing yet.
+if grep -qv '^#' "$MSG_FILE" 2>/dev/null && [ -n "$(grep -v '^#' "$MSG_FILE" | tr -d '[:space:]')" ]; then
+    exit 0
+fi
+
+DRAFT="$(git diff --cached 2>/dev/null | "$FBK_LOCAL" commit --timeout 30 2>/dev/null)" || exit 0
+[ -n "$DRAFT" ] || exit 0
+
+TMP="$(mktemp 2>/dev/null)" || exit 0
+{ printf '%s\n' "$DRAFT"; cat "$MSG_FILE"; } > "$TMP" 2>/dev/null && cat "$TMP" > "$MSG_FILE" 2>/dev/null
+rm -f "$TMP"
+exit 0

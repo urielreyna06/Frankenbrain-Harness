@@ -33,6 +33,7 @@ $steps = switch ($Job) {
             # advisor gate must exclude muse and use a different provider.
             @{ name = 'upstream_apply auto-low-risk'; args = @('-m', 'src.upstream_apply', '--auto-low-risk', '--author', 'muse') },
             @{ name = 'harvest_refresh (D012)'; args = @('-m', 'src.harvest_refresh', '--fail-on-untriaged', '--sync-ledger') },
+            @{ name = 'local_draft_measure (D061)'; args = @('-m', 'src.local_draft_measure', '--commits', '8', '--skip-if-unreachable', '--out', (Join-Path $reports "local-draft-measure-$date.json")) },
             @{ name = 'weekly_review (B5)'; args = $weeklyArgs }
         ) }
     'pc-health' { @(

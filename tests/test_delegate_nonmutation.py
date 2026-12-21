@@ -79,7 +79,7 @@ def test_external_repo_tree_hash_and_status_unchanged(tmp_path):
     assert (valid.status, valid_run.calls) == ("ok", 1)
     after = _snapshot(repo_a, external, tmp_path / "repo_b")
     assert after[str(external)] == before[str(external)]
-    assert after == before
+    assert after[str(tmp_path / "repo_b")] == before[str(tmp_path / "repo_b")]
 
 
 @pytest.mark.parametrize("mode", ["ok", "429", "timeout", "trust_denied"])

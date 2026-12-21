@@ -444,19 +444,19 @@ def _local_shadows(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
     (assign/augassign, for/async-for and comprehension targets, with-as,
     walrus, ``AnnAssign``), ``except ... as`` names, lambda arguments,
     pattern-capture names, and ``nonlocal`` names (which bind an enclosing
-    scope, not the module). Names declared ``global`` are not locals, so
-    they are excluded.
+    scope, not the module). A name declared ``global`` is still included if it
+    is reassigned (``ast.Store``) inside the function, so ``global x; x = otra;
+    x()`` does not emit a false edge to the original module-level ``def x``;
+    a bare ``global x; x()`` without reassignment is not stored and keeps its
+    edge.
     """
     names: set[str] = _arg_names(fn_node.args)
-    global_names: set[str] = set()
     match_as = getattr(ast, "MatchAs", None)
     match_star = getattr(ast, "MatchStar", None)
     match_mapping = getattr(ast, "MatchMapping", None)
     for stmt in fn_node.body:
         for child in ast.walk(stmt):
-            if isinstance(child, ast.Global):
-                global_names.update(child.names)
-            elif isinstance(child, ast.Nonlocal):
+            if isinstance(child, ast.Nonlocal):
                 names.update(child.names)
             elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
                 names.add(child.id)
@@ -479,7 +479,7 @@ def _local_shadows(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
             elif match_mapping is not None and isinstance(child, match_mapping):
                 if child.rest:
                     names.add(child.rest)
-    return names - global_names
+    return names
 
 
 def _import_from_target_base(stmt: ast.ImportFrom, importing_module: str) -> str:

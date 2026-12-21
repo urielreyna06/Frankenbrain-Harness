@@ -701,3 +701,25 @@ def test_load_python_files_inside_dot_parent_dir(tmp_path):
     files = load_python_files(worktree)
     assert "src/a.py" in files
     assert "src/.hidden/b.py" not in files
+
+
+def test_global_reassignment_drops_false_call_edge_but_read_keeps_edge():
+    files = {
+        "src/mod.py": (
+            "def target():\n"
+            "    return 1\n\n"
+            "def other():\n"
+            "    return 2\n\n"
+            "def rebinds_global():\n"
+            "    global target\n"
+            "    target = other\n"
+            "    return target()\n\n"
+            "def reads_global():\n"
+            "    global target\n"
+            "    return target()\n"
+        )
+    }
+    graph = build_code_graph(files)
+    call_edges = {(e["from"], e["to"]) for e in graph["edges"] if e["kind"] == "calls"}
+    assert ("src.mod:rebinds_global", "src.mod:target") not in call_edges
+    assert ("src.mod:reads_global", "src.mod:target") in call_edges
