@@ -46,6 +46,9 @@ class DelegationTask:
     prefer_delegate: bool = True
     allow_direct: bool = False
     allow_direct_reason: str | None = None
+    sandbox: Literal["read-only", "workspace-write"] = "workspace-write"
+    opencode_agent: str | None = None
+    attach: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -164,6 +167,38 @@ STDIN_ROUTES = ("claude:", "codex:")
 JSON_OUTPUT_ROUTES = ("claude:", "opencode:", "agy:")
 
 
+SANDBOX_MODES = frozenset({"read-only", "workspace-write"})
+READ_ONLY_SANDBOX_PROVIDERS = frozenset({"codex"})
+_OPENCODE_AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def _validate_attach_path(raw_file: str, repo: Path) -> str:
+    """Resolve and confine an OpenCode ``-f`` attachment strictly inside ``repo``,
+    excluding ``vault/``, symlinks, traversal, ADS, and non-files."""
+    file_str = str(raw_file)
+    if not file_str or file_str.startswith("-"):
+        raise ValueError(f"invalid attach path: {file_str}")
+    repo_root = repo.resolve(strict=True)
+    raw_path = Path(file_str)
+    candidate = raw_path if raw_path.is_absolute() else repo_root / raw_path
+    if ".." in candidate.parts or not candidate.is_relative_to(repo_root):
+        raise ValueError(f"attach_outside_repo: {file_str}")
+    rel = candidate.relative_to(repo_root)
+    if any(":" in part for part in rel.parts):
+        raise ValueError(f"invalid attach path: {file_str}")
+    if rel.parts and rel.parts[0].lower() == "vault":
+        raise ValueError(f"attach_in_vault_forbidden: {file_str}")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"attach_not_file: {file_str}") from exc
+    if resolved != candidate or not resolved.is_relative_to(repo_root):
+        raise ValueError(f"attach_redirected: {file_str}")
+    if not resolved.is_file():
+        raise ValueError(f"attach_not_file: {file_str}")
+    return str(resolved)
+
+
 def build_command(task: DelegationTask, cwd: str | os.PathLike[str]) -> list[str]:
     """Build the CLI argv for ``task.route``; ``cwd`` is the *resolved* cwd.
 
@@ -173,7 +208,15 @@ def build_command(task: DelegationTask, cwd: str | os.PathLike[str]) -> list[str
     argument. muse takes a positional prompt after its options. No route ever
     adds a bypass/dangerous flag.
     """
+    if task.sandbox not in SANDBOX_MODES:
+        raise ValueError(f"invalid sandbox: {task.sandbox}")
     kind, _, spec = task.route.partition(":")
+    if task.sandbox == "read-only" and kind not in READ_ONLY_SANDBOX_PROVIDERS:
+        raise ValueError(f"read-only sandbox not supported for provider: {kind}")
+    if task.attach and kind != "opencode":
+        raise ValueError("attach only supported for opencode routes")
+    if task.opencode_agent is not None and kind != "opencode":
+        raise ValueError("opencode_agent only supported for opencode routes")
     if spec.startswith("-"):  # a model must never parse as a CLI flag
         raise ValueError(f"unknown route: {task.route}")
     if kind == "claude" and spec:
@@ -190,7 +233,7 @@ def build_command(task: DelegationTask, cwd: str | os.PathLike[str]) -> list[str
             raise ValueError(f"unknown route: {task.route}")
         config = ["-c", f"model_reasoning_effort={effort}"] if effort else []
         return [
-            "codex", "exec", "--sandbox", "workspace-write", "-C", str(cwd),
+            "codex", "exec", "--sandbox", task.sandbox, "-C", str(cwd),
             "-m", model, *config, "-",
         ]  # fmt: skip
     if kind == "agy" and spec:
@@ -218,16 +261,29 @@ def build_command(task: DelegationTask, cwd: str | os.PathLike[str]) -> list[str
     if kind == "opencode" and spec:
         model, _, effort = spec.partition(":")
         variant = ["--variant", effort] if effort else []
+        agent_flags: list[str] = []
+        if task.opencode_agent is not None:
+            if not _OPENCODE_AGENT_RE.fullmatch(task.opencode_agent):
+                raise ValueError(f"invalid opencode_agent: {task.opencode_agent}")
+            agent_flags = ["--agent", task.opencode_agent]
+        attach_flags: list[str] = []
+        if task.attach:
+            repo_path = Path(task.repo)
+            for raw_file in task.attach:
+                safe_file = _validate_attach_path(raw_file, repo_path)
+                attach_flags.extend(["-f", safe_file])
         return [
             "opencode",
             "run",
             "-m",
             model,
             *variant,
+            *agent_flags,
             "--dir",
             str(cwd),
             "--format",
             "json",
+            *attach_flags,
             "--",
             task.prompt,
         ]
@@ -463,12 +519,15 @@ def _pipe_options(
         raise ValueError("stdin and input arguments may not both be used")
     if capture and ("stdout" in options or "stderr" in options):
         raise ValueError("stdout and stderr may not be used with capture_output")
-    streams = {}
+    streams: dict[str, Any] = {}
     if input_data is not None:
         stdin = stack.enter_context(tempfile.TemporaryFile())
         stdin.write(input_data)
         stdin.seek(0)
         streams["stdin"] = stdin
+    elif "stdin" not in options:
+        # 012-R04: keep stdin closed for non-stdin / background routes.
+        streams["stdin"] = subprocess.DEVNULL
     if capture:
         streams = {
             **streams,
@@ -735,6 +794,16 @@ def dispatch(
         log(gate.record)
         return result("blocked", None, gate.reason)
 
+    try:
+        initial_cwd, _ = check_scope(task.cwd, task.repo, paths)
+        build_command(task, initial_cwd)
+    except (ScopeError, ValueError) as error:
+        reason = (
+            error.reason if isinstance(error, ScopeError) else f"invalid_task: {error}"
+        )
+        log(replace(gate.record, reason=reason))
+        return result("blocked", None, reason)
+
     if dest is not None:
         try:
             _, real_repo = check_scope(task.cwd, task.repo, paths)
@@ -872,7 +941,12 @@ def dispatch(
         if action.kind == "stop":
             return result("failed", None, reason)
         if action.kind == "switch_route":
-            current = replace(current, route=action.route)
+            candidate = replace(current, route=action.route)
+            try:
+                build_command(candidate, real_cwd)
+            except ValueError as exc:
+                return result("blocked", None, f"incompatible_fallback_route: {exc}")
+            current = candidate
             used += (action.route,)
 
     result_key = "response" if current.route.startswith("agy:") else "result"

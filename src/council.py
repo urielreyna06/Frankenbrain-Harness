@@ -167,8 +167,11 @@ def render_entry(
     winner: str | None,
     reason: str,
 ) -> str:
+    def clean(value: object) -> str:
+        return re.sub(r"\s+", " ", str(value).replace("**", " ")).strip()
+
     title_match = re.search(r"(?m)^# (.+)$", brief)
-    title = title_match.group(1).strip() if title_match else "Untitled"
+    title = clean(title_match.group(1)) if title_match else "Untitled"
     supporters = [
         r["vote"] for r in results if r["vote"] and r["vote"]["position"] == winner
     ]
@@ -181,13 +184,13 @@ def render_entry(
     for result in results:
         vote = result["vote"]
         details = (
-            f"{vote['position']}, conf {vote['confidence']}"
+            f"{clean(vote['position'])}, conf {vote['confidence']}"
             if vote
-            else f"{result['status']}, {result['reason']}, conf -"
+            else f"{clean(result['status'])}, {clean(result['reason'])}, conf -"
         )
         if vote and vote["safety_veto"]:
-            details += f", veto {vote['veto_option']}"
-        voices.append(f"{result['role']}=`{result['route']}` ({details})")
+            details += f", veto {clean(vote['veto_option'])}"
+        voices.append(f"{clean(result['role'])}=`{clean(result['route'])}` ({details})")
     status = (
         "Accepted (council)"
         if winner
@@ -197,7 +200,7 @@ def render_entry(
             else f"Blocked (council: {reason})"
         )
     )
-    decided = f"{winner} — {recommendation}" if winner else reason
+    decided = f"{clean(winner)} — {clean(recommendation)}" if winner else clean(reason)
     return (
         f"### {date.today().isoformat()} — Council: {title}\n"
         f"**Decided:** {decided}\n"
@@ -222,6 +225,7 @@ def run_council(
     # and muse.CMD only launch through the dispatcher's resolver (live smoke
     # 2026-12-21 failed with spawn_error under subprocess.run).
     run: Callable[..., Any] = spawn,
+    result_sink: dict[str, Any] | None = None,
 ) -> tuple[int, str]:
     route_map = load_routes(routes_config)
     if (
@@ -312,6 +316,8 @@ def run_council(
         if selected and not dry_run
         else (None, "no providers" if not selected else "dry run")
     )
+    if result_sink is not None:
+        result_sink["winner"] = winner
     if dry_run:
         pairs = "; ".join(f"{role}=`{route}`" for role, route in zip(ROLES, selected))
         return 0, f"Voces: {pairs}\nStatus: DRY-RUN (not for decision-log)"
@@ -368,7 +374,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget", type=int)
     parser.add_argument("--state-dir", type=Path, default=default_state_dir())
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    result: dict[str, Any] = {}
     try:
         code, entry = run_council(
             args.brief_file.read_bytes(),
@@ -380,12 +388,29 @@ def main(argv: list[str] | None = None) -> int:
             budget=args.budget,
             dry_run=args.dry_run,
             routes_config=args.routes_config,
+            result_sink=result,
         )
     except (OSError, UnicodeError, ValueError) as error:
         parser.error(str(error))
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    print(entry)
+    if args.json:
+        winner = result.get("winner") if code == 0 else None
+        print(
+            json.dumps(
+                {
+                    "status": "accepted" if winner is not None else "blocked",
+                    "winner": winner,
+                    "entry": entry,
+                    "brief_sha256": hashlib.sha256(
+                        args.brief_file.read_bytes()
+                    ).hexdigest(),
+                },
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(entry)
     return code
 
 

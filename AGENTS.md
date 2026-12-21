@@ -188,9 +188,10 @@ At the end of each task, apply the operator's final-report decision in vault
 - Bounded unattended (Rung 2) lanes are the target operating mode: enforce
   D058 + D092 mechanical guardrails, worktree isolation, `local_ci --fast`,
   and independent advisor gate (`fail_open=false`) per `decision-log`
-  2026-12-08; the unattended LLM lane is designed to run through Task
-  Scheduler + `fbk-delegate` (workspace-write sandbox, no bypass) per
-  D057/D110; implementation pending in D111.
+  2026-12-08; the unattended LLM lane runs through Task Scheduler
+  (`FBK lane-repair`, `FBK lane-learning`) + `src/lane_runner.py` +
+  `fbk-delegate` (workspace-write sandbox, no bypass) per D057/D110/D111;
+  its guards and accepted residual risk are in `decision-log` (D111).
 
 ## Adaptadores por harness
 

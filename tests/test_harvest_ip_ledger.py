@@ -194,3 +194,29 @@ def test_main_trigger_cli_lists_matches_and_exits_zero_when_empty(tmp_path, caps
     with pytest.raises(SystemExit) as exc_info:
         ledger.main(["--ledger", str(path), "--trigger", "unknown"])
     assert exc_info.value.code != 0
+
+
+def test_main_require_triggers_rejects_untriaged_pending(tmp_path, capsys):
+    path = tmp_path / "ledger.json"
+    path.write_text(
+        json.dumps(
+            _data(
+                _ip("ok/IP-1", "pending", trigger_when=["ci"]),
+                _ip("miss/IP-2", "pending"),
+            )
+        ),
+        encoding="utf-8",
+    )
+    assert ledger.main(["--check", "--require-triggers", "--ledger", str(path)]) == 1
+    out = capsys.readouterr().out
+    assert "miss/IP-2" in out
+
+    path.write_text(
+        json.dumps(_data(_ip("ok/IP-1", "pending", trigger_when=["ci"]))),
+        encoding="utf-8",
+    )
+    assert ledger.main(["--check", "--require-triggers", "--ledger", str(path)]) == 0
+
+
+def test_real_vault_ledger_has_no_untriaged_pending():
+    assert ledger.main(["--check", "--require-triggers"]) == 0

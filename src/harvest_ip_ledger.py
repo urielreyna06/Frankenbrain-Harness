@@ -179,6 +179,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="List dormant IPs triggered by the given domain and exit 0.",
     )
+    parser.add_argument(
+        "--require-triggers",
+        action="store_true",
+        help="Exit non-zero if any pending IP lacks trigger_when (Rule 9).",
+    )
     return parser
 
 
@@ -212,6 +217,18 @@ def main(argv: list[str] | None = None) -> int:
     for repo, counts in summary["by_repo"].items():
         detail = ", ".join(f"{k}={v}" for k, v in counts.items() if v)
         print(f"  {repo}: {detail}")
+    if args.require_triggers:
+        missing = [
+            item.id
+            for item in ips
+            if item.status in _TRIGGER_ALLOWED_STATUSES and not item.trigger_when
+        ]
+        if missing:
+            print(
+                f"INVALID ledger {path}: {len(missing)} pending IP(s) without "
+                f"trigger_when: {', '.join(missing)}"
+            )
+            return 1
     return 0
 
 

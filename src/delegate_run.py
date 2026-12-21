@@ -1,8 +1,14 @@
-"""D049 P1: ejecutar un delegado y guardar sus artefactos por item y etapa.
+"""D049 runner: ejecutar un delegado con perfiles, scratch/-f y artefactos por etapa.
 
-``--profile`` es una etiqueta, sin defaults por proveedor (P2). La ruta es
-explícita. Configuración, scope, intentos, presupuesto y ejecución pertenecen
-al despacho existente. No crea terminales ni conecta hooks.
+Perfiles nombrados (R2, defaults económicos según decision-log 2026-10-26):
+  - ``codex-critic``: Codex ``read-only``, esfuerzo ``medium`` por defecto.
+  - ``codex-writer``: Codex ``workspace-write``, esfuerzo ``medium`` por defecto.
+  - ``deepseek-plan``: OpenCode ``--agent plan`` sin variante explícita, en scratch.
+  - ``muse-review``: Muse ``medium`` (o OpenCode ``--agent muse`` si ``--route opencode:...``).
+
+Un ``--profile`` fuera de la tabla sigue aceptándose como etiqueta libre con
+``--route`` explícito (compatibilidad P1). Configuración, scope, lock OpenCode,
+kill acotado, intentos y presupuesto pertenecen a ``src.delegate_dispatch``.
 """
 
 from __future__ import annotations
@@ -12,7 +18,9 @@ import json
 import re
 import sys
 import tomllib
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal
 
 from src import delegate_dispatch as dd
 
@@ -22,6 +30,40 @@ RESERVED_IDS = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)}
 )
+
+
+@dataclass(frozen=True)
+class DelegateProfile:
+    default_route: str
+    sandbox: Literal["read-only", "workspace-write"]
+    opencode_agent: str | None = None
+    use_scratch: bool = False
+    lock_read_only: bool = False
+
+
+PROFILES: dict[str, DelegateProfile] = {
+    "codex-critic": DelegateProfile(
+        default_route="codex:gpt-6-sol:medium",
+        sandbox="read-only",
+        lock_read_only=True,
+    ),
+    "codex-writer": DelegateProfile(
+        default_route="codex:gpt-6-sol:medium",
+        sandbox="workspace-write",
+    ),
+    "deepseek-plan": DelegateProfile(
+        default_route="opencode:deepseek/deepseek-v3",
+        sandbox="workspace-write",
+        opencode_agent="plan",
+        use_scratch=True,
+    ),
+    "muse-review": DelegateProfile(
+        default_route="muse:muse-wonder-1.0:medium",
+        sandbox="workspace-write",
+        opencode_agent="muse",
+        lock_read_only=False,
+    ),
+}
 
 
 def _identifier(value: str) -> str:
@@ -50,8 +92,25 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--repo", default=str(CORE))
     parser.add_argument(
         "--route",
-        required=True,
-        help="ruta explícita del despacho; sin perfiles de proveedor",
+        default=None,
+        help="ruta explícita (opcional si --profile es un perfil nombrado de D049)",
+    )
+    parser.add_argument(
+        "--sandbox",
+        choices=("read-only", "workspace-write"),
+        default=None,
+        help="sandbox de Codex (no puede escalar un perfil read-only)",
+    )
+    parser.add_argument(
+        "--attach",
+        action="append",
+        default=[],
+        help="archivo dentro del repo (fuera de vault/) para adjuntar con -f (OpenCode)",
+    )
+    parser.add_argument(
+        "--scratch",
+        action="store_true",
+        help="ejecutar en directorio scratch acotado dentro de .frankenbrain/runs/<item>/",
     )
     parser.add_argument(
         "--budget",
@@ -83,6 +142,11 @@ def _confined(repo: Path, path: Path) -> Path:
     return candidate
 
 
+def _is_under_vault(repo: Path, path: Path) -> bool:
+    rel = path.relative_to(repo)
+    return bool(rel.parts) and rel.parts[0].lower() == "vault"
+
+
 def _configuration() -> tuple[list[str], list[str]]:
     path = dd._config_path()
     if path is None:
@@ -92,6 +156,32 @@ def _configuration() -> tuple[list[str], list[str]]:
             return dd._validate_config(tomllib.load(handle))
     except OSError as error:
         raise ValueError("config_missing") from error
+
+
+def _resolve_profile_settings(
+    args: argparse.Namespace,
+) -> tuple[str, Literal["read-only", "workspace-write"], str | None, bool]:
+    spec = PROFILES.get(args.profile)
+    route = args.route
+    if route is None:
+        if spec is None:
+            raise ValueError("route_required")
+        route = spec.default_route
+
+    sandbox: Literal["read-only", "workspace-write"] = (
+        spec.sandbox if spec is not None else "workspace-write"
+    )
+    if args.sandbox is not None:
+        if spec is not None and spec.lock_read_only and args.sandbox != "read-only":
+            raise ValueError("profile_read_only")
+        sandbox = args.sandbox
+
+    route_kind = route.partition(":")[0]
+    opencode_agent = (
+        spec.opencode_agent if (spec is not None and route_kind == "opencode") else None
+    )
+    use_scratch = bool(args.scratch or (spec is not None and spec.use_scratch))
+    return route, sandbox, opencode_agent, use_scratch
 
 
 def _prepare(args: argparse.Namespace) -> tuple[dd.DelegationTask, dict]:
@@ -104,17 +194,20 @@ def _prepare(args: argparse.Namespace) -> tuple[dd.DelegationTask, dict]:
     prompt = _confined(repo, brief).read_text(encoding="utf-8")
     if not prompt.strip():
         raise ValueError("brief_empty")
-    task = dd.DelegationTask(
-        task_id=f"{args.item}:{args.stage}:{args.profile}",
-        prompt=prompt,
-        repo=str(repo),
-        cwd=str(repo),
-        agent=args.route.partition(":")[0],
-        route=args.route,
-    )
-    if not dd._ROUTE_RE.fullmatch(args.route):
+
+    route, sandbox, opencode_agent, use_scratch = _resolve_profile_settings(args)
+    if not dd._ROUTE_RE.fullmatch(route):
         raise ValueError("invalid_route")
-    dd.build_command(task, repo)  # Valida también esfuerzos; no ejecuta nada.
+
+    attached: list[str] = []
+    for raw_attach in args.attach:
+        target = _confined(repo, Path(raw_attach))
+        if _is_under_vault(repo, target):
+            raise ValueError("attach_in_vault_forbidden")
+        if not target.is_file():
+            raise ValueError("attach_not_file")
+        attached.append(str(target))
+
     directory = _confined(repo, repo / ".frankenbrain" / "runs" / args.item)
     stem = f"{args.stage}-{args.profile}"
     paths = {
@@ -123,24 +216,63 @@ def _prepare(args: argparse.Namespace) -> tuple[dd.DelegationTask, dict]:
     }
     if any(path.exists() and not path.is_file() for path in paths.values()):
         raise ValueError("artifact_not_file")
+
+    cwd = repo
+    if use_scratch:
+        scratch_dir = _confined(repo, directory / f"scratch-{stem}")
+        if scratch_dir.exists() and not scratch_dir.is_dir():
+            raise ValueError("scratch_not_dir")
+        cwd = scratch_dir
+
+    task = dd.DelegationTask(
+        task_id=f"{args.item}:{args.stage}:{args.profile}",
+        prompt=prompt,
+        repo=str(repo),
+        cwd=str(cwd),
+        agent=route.partition(":")[0],
+        route=route,
+        sandbox=sandbox,
+        opencode_agent=opencode_agent,
+        attach=tuple(attached),
+    )
+    dd.build_command(task, cwd)  # Valida también esfuerzos, sandbox y -f; no ejecuta.
+
+    compatible_alts: list[str] = []
+    for alt in alternatives:
+        try:
+            dd.build_command(replace(task, route=alt), cwd)
+        except ValueError:
+            continue
+        compatible_alts.append(alt)
+
     directory.mkdir(parents=True, exist_ok=True)
+    if use_scratch:
+        cwd.mkdir(parents=True, exist_ok=True)
+        _confined(repo, cwd)
     for path in paths.values():
         _confined(repo, path)
     return task, {
         "paths": paths,
         "allowlist": allowlist,
-        "policy": dd.FallbackPolicy(args.max_attempts, tuple(alternatives)),
+        "policy": dd.FallbackPolicy(args.max_attempts, tuple(compatible_alts)),
+        "route": route,
     }
 
 
 def _summary(
-    args: argparse.Namespace, status: str, attempts: int, reason: str, **extra
+    args: argparse.Namespace,
+    status: str,
+    attempts: int,
+    reason: str,
+    *,
+    route: str | None = None,
+    **extra,
 ) -> dict:
     return {
         "item": args.item,
         "stage": args.stage,
         "profile": args.profile,
-        "route": args.route,
+        "route": route if route is not None else args.route,
         "status": status,
         "attempts": attempts,
         "reason": reason,
@@ -150,7 +282,8 @@ def _summary(
 
 def _execute(args: argparse.Namespace, task: dd.DelegationTask, prepared: dict) -> dict:
     paths = prepared["paths"]
-    model = args.route.split(":")[1]
+    route = prepared["route"]
+    model = route.split(":")[1]
     prefix = f"[{args.item} · {args.stage} · {args.profile} · {model}]"
     print(f"{prefix} inicio", file=sys.stderr)
     if args.orca_terminal:
@@ -169,22 +302,31 @@ def _execute(args: argparse.Namespace, task: dd.DelegationTask, prepared: dict) 
             dest=_confined(Path(task.repo), paths["dest"]),
             timeout_s=args.timeout,
         )
-        result = _summary(args, outcome.status, outcome.attempts, outcome.reason)
+        result = _summary(
+            args, outcome.status, outcome.attempts, outcome.reason, route=route
+        )
     except ValueError as error:
-        result = _summary(args, "blocked", 0, f"invalid_input: {error}")
+        result = _summary(args, "blocked", 0, f"invalid_input: {error}", route=route)
     except OSError as error:
-        result = _summary(args, "failed", 0, f"io_error: {type(error).__name__}")
+        result = _summary(
+            args, "failed", 0, f"io_error: {type(error).__name__}", route=route
+        )
     print(f"{prefix} {result['status']}", file=sys.stderr)
     return {
         **result,
         "log_prefix": prefix,
         "dest": str(paths["dest"]),
         "log": str(paths["log"]),
+        "cwd": task.cwd,
+        "sandbox": task.sandbox,
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.route is None and args.profile not in PROFILES:
+        parser.error("the following arguments are required: --route")
     try:
         task, prepared = _prepare(args)
     except (ValueError, OSError, RuntimeError) as error:

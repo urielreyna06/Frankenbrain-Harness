@@ -25,6 +25,7 @@ from src.skill_router import (
     main,
     parse_frontmatter,
     route_skills,
+    tokenize,
 )
 
 REAL_VAULT = Path(__file__).resolve().parent.parent / "vault"
@@ -360,49 +361,29 @@ def test_real_vault_multi_scenario_routing(
 @pytest.mark.parametrize(
     ("prompt", "expected_slug"),
     [
-        pytest.param(
+        (
             "investiga en paralelo tres opciones de librerías de colas y compáralas sin tocar el código",
             "parallel-readonly-scouts",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
-            ),
         ),
-        pytest.param(
+        (
             "necesito que un especialista en arquitectura de seguridad revise el diseño de autenticación",
             "codex-e2-specialists",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
-            ),
         ),
-        pytest.param(
+        (
             "lanza varias investigaciones independientes en paralelo sobre opciones de caché y consolida los hallazgos sin modificar nada",
             "parallel-readonly-scouts",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
-            ),
         ),
         (
             "run independent read-only investigations in parallel and merge the findings",
             "parallel-readonly-scouts",
         ),
-        pytest.param(
+        (
             "quiero que un especialista SRE de fiabilidad revise nuestras alertas",
             "codex-e2-specialists",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
-            ),
         ),
-        pytest.param(
+        (
             "necesito un especialista en pruebas de API para este endpoint",
             "codex-e2-specialists",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
-            ),
         ),
         (
             "select a specialist agent for software architecture",
@@ -1355,3 +1336,232 @@ def test_real_vault_code_graph_ranks_first_on_spanish_phrasing() -> None:
         load_skill_catalog(REAL_VAULT),
     )
     assert result.candidates and result.candidates[0].name == "code-graph"
+
+
+# ---------------------------------------------------------------------------
+# D114: Spanish normalization / stemmer and anti-collision tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "forms",
+    [
+        (
+            "compáralas",
+            "comparar",
+            "comparando",
+            "comparación",
+            "compararlo",
+        ),
+        (
+            "investigaciones",
+            "investigar",
+            "investigan",
+            "investigando",
+            "investigación",
+            "investigation",
+            "investigations",
+        ),
+        (
+            "revisar",
+            "revisión",
+            "revisiones",
+            "revisando",
+            "revísalo",
+            "revisarlo",
+        ),
+        (
+            "dependen",
+            "dependencias",
+            "dependencia",
+            "depender",
+            "dependiendo",
+            "dependía",
+        ),
+        (
+            "llaman",
+            "llamar",
+            "llamadas",
+            "llamando",
+            "llámalo",
+        ),
+        ("conectan", "conectar", "conectado"),
+        ("opción", "opciones"),
+        ("paralelo", "paralelos", "parallel"),
+        ("especialista", "especialistas", "specialist", "specialists"),
+        ("dependencies", "dependency"),
+        ("queries", "query"),
+    ],
+    ids=[
+        "comparar-family",
+        "investigar-family",
+        "revisar-family",
+        "depender-family",
+        "llamar-call-family",
+        "conectar-family",
+        "opcion-plural",
+        "paralelo-parallel",
+        "especialista-specialist",
+        "english-ies-dependency",
+        "english-ies-query",
+    ],
+)
+def test_spanish_stemmer_maps_inflections_to_shared_stem(
+    forms: tuple[str, ...],
+) -> None:
+    stems = {form: tokenize(form) for form in forms}
+    assert all(len(tokens) == 1 for tokens in stems.values()), stems
+    unique_stems = {tokens[0] for tokens in stems.values()}
+    assert len(unique_stems) == 1, f"Expected shared stem, got {stems}"
+
+
+@pytest.mark.parametrize(
+    ("word_a", "word_b"),
+    [
+        ("colas", "colar"),
+        ("casa", "caso"),
+        ("casas", "casos"),
+        ("paso", "pasa"),
+        ("dato", "data"),
+        ("modo", "moda"),
+        ("nota", "noto"),
+        ("mapa", "mapo"),
+        ("auditoría", "auditor"),
+        ("librería", "librero"),
+        ("llamar", "llama"),
+        ("cargo", "carga"),
+        ("libro", "libra"),
+        ("marcar", "marca"),
+        ("banco", "banca"),
+        ("plano", "plana"),
+    ],
+    ids=[
+        "colas-vs-colar",
+        "casa-vs-caso",
+        "casas-vs-casos",
+        "paso-vs-pasa",
+        "dato-vs-data",
+        "modo-vs-moda",
+        "nota-vs-noto",
+        "mapa-vs-mapo",
+        "auditoria-vs-auditor",
+        "libreria-vs-librero",
+        "llamar-vs-llama",
+        "cargo-vs-carga",
+        "libro-vs-libra",
+        "marcar-vs-marca",
+        "banco-vs-banca",
+        "plano-vs-plana",
+    ],
+)
+def test_spanish_stemmer_avoids_short_and_false_collisions(
+    word_a: str,
+    word_b: str,
+) -> None:
+    assert tokenize(word_a) != tokenize(word_b)
+
+
+@pytest.mark.parametrize(
+    ("word_a", "word_b"),
+    [
+        ("instala", "instalar"),
+        ("reinstala", "reinstalar"),
+        ("intervalo", "interv"),
+        ("converse", "conv"),
+        ("universe", "univ"),
+        ("container", "contain"),
+        ("engineer", "engine"),
+        ("linear", "line"),
+        ("broken", "broker"),
+        ("product", "production"),
+        ("object", "objection"),
+        ("extra", "extraer"),
+    ],
+)
+def test_spanish_stemmer_preserves_plain_words(word_a: str, word_b: str) -> None:
+    if word_a in ("instala", "reinstala"):
+        assert tokenize(word_a) == [word_a]
+    else:
+        assert tokenize(word_a) != tokenize(word_b)
+
+
+@pytest.mark.parametrize(
+    ("plural", "singular"),
+    [("errores", "error"), ("canales", "canal")],
+)
+def test_spanish_es_plural_after_consonant(plural: str, singular: str) -> None:
+    assert tokenize(plural) == tokenize(singular)
+
+
+def test_research_does_not_acquire_investigation_weight() -> None:
+    assert tokenize("research") == ["research"]
+
+
+@_REAL_VAULT_SKIP
+def test_llama_animal_does_not_route_to_code_graph() -> None:
+    result = route_skills("llama animal", load_skill_catalog(REAL_VAULT))
+    assert result.decision == NO_MATCH
+
+
+def test_veto_tokens_are_cached_when_catalog_loads(
+    synthetic_vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = load_skill_catalog(synthetic_vault)
+    skill = next(s for s in catalog if s.name == "ci-pipeline-builder")
+    assert skill.veto_tokens
+
+    def fail_tokenize(*args: object, **kwargs: object) -> list[str]:
+        raise AssertionError("veto phrase was tokenized during routing")
+
+    monkeypatch.setattr(skill_router, "tokenize", fail_tokenize)
+    assert skill_router.check_vetoes(
+        skill, "please run local lint review", set(skill.veto_tokens[0])
+    )
+
+
+def test_direct_skill_record_still_checks_uncached_veto() -> None:
+    skill = skill_router.SkillRecord(
+        name="example", description="example", do_not_trigger=("local lint checks",)
+    )
+    assert skill_router.check_vetoes(
+        skill, "please run local lint review", set(tokenize("local lint checks"))
+    ) == ("local lint checks",)
+
+
+@pytest.mark.parametrize(
+    ("spanish", "english", "shared_token"),
+    [
+        ("investigación forense", "investigation forensics", "investig"),
+        ("procesos paralelos", "parallel processes", "parallel"),
+        ("especialistas clínicos", "clinical specialists", "specialist"),
+    ],
+)
+def test_domain_neutral_cognates_in_independent_phrases(
+    spanish: str, english: str, shared_token: str
+) -> None:
+    assert shared_token in tokenize(spanish)
+    assert shared_token in tokenize(english)
+
+
+def test_dormant_harvest_notices_keeps_browser_domain_detection(
+    synthetic_vault: Path,
+) -> None:
+    _write_synthetic_ledger(
+        synthetic_vault,
+        [
+            {
+                "id": "test/IP-browser",
+                "harvest_note": "vault/10_Specs/arquitectura/n.md",
+                "repo": "org/browser-kit",
+                "title": "Smoke de navegador",
+                "status": "pending",
+                "evidence": [],
+                "notes": "",
+                "trigger_when": ["browser"],
+            }
+        ],
+    )
+    notices = dormant_harvest_notices("verify browser rendering", synthetic_vault)
+    assert notices == [
+        "Harvest IPs dormidos para browser: test/IP-browser (Smoke de navegador)"
+    ]

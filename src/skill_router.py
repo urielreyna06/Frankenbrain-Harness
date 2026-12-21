@@ -360,6 +360,7 @@ class SkillRecord:
     name_tokens: tuple[str, ...] = ()
     tag_tokens: tuple[str, ...] = ()
     desc_tokens: tuple[str, ...] = ()
+    veto_tokens: tuple[frozenset[str], ...] = ()
     content_sha256: str = ""
 
 
@@ -461,23 +462,191 @@ def _singularize(token: str) -> str:
     if (
         len(token) > 4
         and token.endswith("s")
-        and not token.endswith(("ss", "us", "is", "os", "as"))
+        and not token.endswith(("ss", "us", "is"))
     ):
         return token[:-1]
     return token
 
 
+# Conservative Spanish inflection/derivation normalization (D114).
+# Applied symmetrically to prompts and skill fields inside tokenize().
+_SPANISH_ENCLITICS: tuple[str, ...] = ("las", "los", "les", "la", "lo", "le", "se")
+_SPANISH_ENCLITIC_VERB_BASES: tuple[str, ...] = ("ando", "iendo", "ar", "er", "ir")
+_SPANISH_ENCLITIC_PROTECTED = frozenset(
+    {"paralelo", "paralelos", "paralela", "paralelas"}
+)
+# These English words resemble Spanish suffixes or enclitic verb forms.
+_ES_STEM_PROTECTED = frozenset(
+    {
+        "container",
+        "containers",
+        "broker",
+        "broken",
+        "engineer",
+        "linear",
+        "objection",
+        "objections",
+        "production",
+        "proper",
+        "propia",
+        "converse",
+        "universe",
+        "disperse",
+        "traverse",
+        "extra",
+        "extraer",
+        "listen",
+        "flower",
+        "station",
+        "passion",
+        "player",
+        "golden",
+        "number",
+    }
+)
+_SPANISH_IA_NOUN_ENDINGS: tuple[str, ...] = ("or", "er", "nc", "ar", "og", "tr")
+
+# Longest-first Spanish suffixes paired with minimum surviving stem length.
+# Minimum stem >= 4 prevents short collisions like "colas"/"colar" and "casa"/"caso".
+# Deliberately conservative: bare imperatives (revisa/compara) do not become
+# infinitives, -mente adverbs are not stemmed, and -ción after c (ejecución)
+# may differ from the corresponding verb stem.
+_SPANISH_SUFFIXES: tuple[tuple[str, int], ...] = (
+    # Derivational noun suffixes
+    ("aciones", 4),
+    ("iciones", 4),
+    ("acion", 4),
+    ("icion", 4),
+    ("encias", 4),
+    ("ancias", 4),
+    ("encia", 4),
+    ("ancia", 4),
+    ("iones", 4),
+    ("ion", 4),
+    # Verb gerunds and participles
+    ("iendo", 4),
+    ("ando", 4),
+    ("ados", 4),
+    ("adas", 4),
+    ("idos", 4),
+    ("idas", 4),
+    ("ado", 4),
+    ("ada", 4),
+    ("ido", 4),
+    ("ida", 4),
+    # Verb conjugations
+    ("amos", 4),
+    ("emos", 4),
+    ("imos", 4),
+    ("aban", 4),
+    ("abas", 4),
+    ("aba", 4),
+    ("ian", 4),
+    ("ias", 4),
+    ("ia", 4),
+    # Infinitives
+    ("ar", 4),
+    ("er", 4),
+    ("ir", 4),
+    # Present verb endings with explicit conjugation markers
+    ("an", 4),
+    ("en", 4),
+)
+
+# Three ES<->EN canonical cognate entries for bilingual routing.
+# Kept deliberately small to avoid cross-skill hijack (e.g., mapping revis->review
+# would boost telemetry-review by name weight on unrelated review prompts).
+_BILINGUAL_SYNONYMS: dict[str, str] = {
+    # Investigation is a general task across incident and security skills.
+    "investigat": "investig",
+    # Parallel is an ordinary ES-EN cognate, independent of the task domain.
+    "paralelo": "parallel",
+    # Specialist is an ordinary ES-EN professional role noun.
+    "especialista": "specialist",
+}
+
+
+def _strip_spanish_enclitic(token: str, raw_token: str) -> tuple[str, bool]:
+    """Strip a trailing Spanish enclitic pronoun attached to a verb form."""
+    if token in _SPANISH_ENCLITIC_PROTECTED:
+        return token, False
+    for enclitic in _SPANISH_ENCLITICS:
+        if not token.endswith(enclitic):
+            continue
+        base = token[: -len(enclitic)]
+        for verb_base in _SPANISH_ENCLITIC_VERB_BASES:
+            if base.endswith(verb_base) and len(base) - len(verb_base) >= 4:
+                return base, False
+        # Accented verb stem is required for imperative + enclitic. The raw
+        # token still has its accent here (e.g. revísalo, compáralas).
+        has_accented_stem = any(ch in "áéíóú" for ch in raw_token[: -len(enclitic)])
+        if (
+            has_accented_stem
+            and enclitic in ("la", "las", "lo", "los")
+            and base.endswith("a")
+            and len(base) - 1 >= 4
+        ):
+            return base[:-1], True
+        if (
+            has_accented_stem
+            and enclitic in ("la", "las", "lo", "los")
+            and base.endswith("e")
+            and len(base) - 1 >= 5
+        ):
+            return base[:-1], True
+    return token, False
+
+
+def _stem_spanish(token: str, raw_token: str | None = None) -> str:
+    """Conservatively reduce Spanish inflections to a shared lexical stem."""
+    if token in _ES_STEM_PROTECTED:
+        return token
+    # Preserve English -ies -> -y singularization before Spanish -es rules
+    if len(token) > 4 and token.endswith("ies"):
+        return token[:-3] + "y"
+
+    tok, is_imperative = _strip_spanish_enclitic(token, raw_token or token)
+    if is_imperative:
+        return tok
+    for suffix, min_stem in _SPANISH_SUFFIXES:
+        if tok.endswith(suffix) and len(tok) - len(suffix) >= min_stem:
+            stem = tok[: -len(suffix)]
+            if suffix in ("ia", "ias", "ian") and stem.endswith(
+                _SPANISH_IA_NOUN_ENDINGS
+            ):
+                continue
+            return stem
+
+    if tok.endswith("es") and len(tok) - 2 >= 4 and tok[-3] in "rlnz":
+        return tok[:-2]
+
+    # Plural -ones when root before -iones is short (e.g. opciones -> opcion)
+    if tok.endswith("ones") and len(tok) >= 6:
+        return tok[:-2]
+    return tok
+
+
+def _normalize_token(token: str, raw_token: str | None = None) -> str:
+    """Apply conservative Spanish/English stemming and minimal bilingual mapping."""
+    stemmed = _stem_spanish(token, raw_token)
+    if stemmed == token:
+        singular = _singularize(token)
+        if singular != token:
+            stemmed = _stem_spanish(singular)
+    return _BILINGUAL_SYNONYMS.get(stemmed, stemmed)
+
+
 def tokenize(text: str, *, remove_stopwords: bool = True) -> list[str]:
     """Tokenize text into normalized, stopword-filtered terms."""
-    norm = normalize_text(text)
-    raw_tokens = _TOKEN_RE.findall(norm)
+    raw_tokens = re.findall(r"[^\W_]+", text.lower(), re.UNICODE)
     tokens: list[str] = []
-    for tok in raw_tokens:
+    for raw_token in raw_tokens:
+        tok = normalize_text(raw_token)
         if len(tok) < 2:
             continue
         if remove_stopwords and tok in STOPWORDS:
             continue
-        stem = _singularize(tok)
+        stem = _normalize_token(tok, raw_token)
         if remove_stopwords and stem in STOPWORDS:
             continue
         tokens.append(stem)
@@ -642,6 +811,10 @@ def load_skill_catalog(vault_path: Path) -> list[SkillRecord]:
                 name_tokens=tuple(tokenize(name)),
                 tag_tokens=tuple(tokenize(" ".join(tags))),
                 desc_tokens=tuple(tokenize(description)),
+                veto_tokens=tuple(
+                    frozenset(tokenize(normalize_text(phrase).strip()))
+                    for phrase in combined_vetoes
+                ),
                 content_sha256=content_sha256,
             )
         )
@@ -760,7 +933,7 @@ def check_vetoes(
 
     norm_prompt = normalize_text(prompt)
     matched: list[str] = []
-    for phrase in skill.do_not_trigger:
+    for index, phrase in enumerate(skill.do_not_trigger):
         norm_phrase = normalize_text(phrase).strip()
         if not norm_phrase:
             continue
@@ -771,7 +944,11 @@ def check_vetoes(
             continue
 
         # Token overlap match
-        veto_tokens = set(tokenize(norm_phrase))
+        veto_tokens = (
+            skill.veto_tokens[index]
+            if index < len(skill.veto_tokens)
+            else frozenset(tokenize(norm_phrase))
+        )
         if not veto_tokens:
             continue
         overlap = veto_tokens & prompt_tokens
@@ -907,11 +1084,19 @@ def route_skills(
     avg_tags = sum(len(s.tag_tokens) for s in catalog) / n_docs
     avg_desc = sum(len(s.desc_tokens) for s in catalog) / n_docs
 
-    # Prepare context signals
+    # Prepare context signals (normalized symmetrically with skill tokens)
     explicit_files = [f.strip() for f in files if f.strip()]
     cwd_paths = _shallow_scan_cwd(cwd) if cwd is not None else []
-    explicit_ctx_tags = infer_context_tags(explicit_files)
-    cwd_ctx_tags = infer_context_tags(cwd_paths)
+    explicit_ctx_tags = {
+        tok
+        for tag in infer_context_tags(explicit_files)
+        for tok in tokenize(tag, remove_stopwords=False)
+    }
+    cwd_ctx_tags = {
+        tok
+        for tag in infer_context_tags(cwd_paths)
+        for tok in tokenize(tag, remove_stopwords=False)
+    }
     all_ctx_paths = explicit_files + cwd_paths
 
     scored: list[CandidateScore] = []
@@ -1110,7 +1295,14 @@ def dormant_harvest_notices(
         )
 
     explicit_files = [f.strip() for f in files if f.strip()]
-    detected = infer_context_tags(explicit_files) | set(tokenize(prompt))
+    raw_prompt_tokens = {
+        _singularize(tok)
+        for tok in _TOKEN_RE.findall(normalize_text(prompt))
+        if len(tok) >= 2 and tok not in STOPWORDS
+    }
+    detected = (
+        infer_context_tags(explicit_files) | raw_prompt_tokens | set(tokenize(prompt))
+    )
     base_domains = [domain for domain in TRIGGER_DOMAINS if domain in detected]
     if not base_domains and cwd is None:
         return []
