@@ -9,14 +9,18 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 SCHEMA_VERSION = "1"
 STATUSES = ("implemented", "partial", "pending", "rejected", "superseded")
+TRIGGER_DOMAINS = ("frontend", "auth", "pdf", "db", "browser", "ci", "api")
 _REQUIRED = ("id", "harvest_note", "repo", "title", "status", "evidence", "notes")
 # These two claim work was done, so they must point at something concrete.
 _NEEDS_EVIDENCE = ("implemented", "partial")
+# Only unstarted/deferred IPs can wait on a domain trigger.
+_TRIGGER_ALLOWED_STATUSES = ("pending",)
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,7 @@ class IP:
     status: str
     evidence: tuple[str, ...]
     notes: str
+    trigger_when: tuple[str, ...] = ()
 
 
 def _require(condition: bool, message: str) -> None:
@@ -61,6 +66,26 @@ def _parse_ip(raw: object, index: int) -> IP:
         raw["status"] not in _NEEDS_EVIDENCE or bool(evidence),
         f"{label}: status {raw['status']!r} requires at least one evidence entry",
     )
+    trigger_when: tuple[str, ...] = ()
+    if "trigger_when" in raw:
+        raw_trigger = raw["trigger_when"]
+        _require(
+            raw["status"] in _TRIGGER_ALLOWED_STATUSES,
+            f"{label}: trigger_when is only allowed when status is "
+            f"{', '.join(_TRIGGER_ALLOWED_STATUSES)} (got {raw['status']!r})",
+        )
+        _require(
+            isinstance(raw_trigger, list) and len(raw_trigger) > 0,
+            f"{label}: trigger_when must be a non-empty list",
+        )
+        assert isinstance(raw_trigger, list)
+        for domain in raw_trigger:
+            _require(
+                isinstance(domain, str) and domain in TRIGGER_DOMAINS,
+                f"{label}: unknown trigger_when domain {domain!r} "
+                f"(expected one of {', '.join(TRIGGER_DOMAINS)})",
+            )
+        trigger_when = tuple(raw_trigger)
     return IP(
         id=raw["id"],
         harvest_note=raw["harvest_note"],
@@ -69,6 +94,7 @@ def _parse_ip(raw: object, index: int) -> IP:
         status=raw["status"],
         evidence=tuple(evidence),
         notes=raw["notes"],
+        trigger_when=trigger_when,
     )
 
 
@@ -94,6 +120,20 @@ def validate_ledger(data: object) -> list[IP]:
 def load_ledger(path: Path) -> list[IP]:
     """Load and validate the ledger at *path*."""
     return validate_ledger(json.loads(path.read_text(encoding="utf-8")))
+
+
+def dormant_ips(ledger: Sequence[IP] | dict, domain: str) -> list[IP]:
+    """Return dormant (pending) IPs whose ``trigger_when`` includes *domain*."""
+    _require(
+        isinstance(domain, str) and domain in TRIGGER_DOMAINS,
+        f"unknown trigger domain {domain!r}; expected one of {', '.join(TRIGGER_DOMAINS)}",
+    )
+    ips: Sequence[IP] = validate_ledger(ledger) if isinstance(ledger, dict) else ledger
+    return [
+        item
+        for item in ips
+        if item.status in _TRIGGER_ALLOWED_STATUSES and domain in item.trigger_when
+    ]
 
 
 def summarize(ips: list[IP]) -> dict:
@@ -133,6 +173,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit non-zero if the ledger is invalid (summary only otherwise).",
     )
+    parser.add_argument(
+        "--trigger",
+        choices=TRIGGER_DOMAINS,
+        default=None,
+        help="List dormant IPs triggered by the given domain and exit 0.",
+    )
     return parser
 
 
@@ -144,6 +190,16 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"INVALID ledger {path}: {exc}")
         return 1
+
+    if args.trigger is not None:
+        matches = dormant_ips(ips, args.trigger)
+        if not matches:
+            print(f"Harvest IPs dormidos para {args.trigger}: ninguno")
+            return 0
+        print(f"Harvest IPs dormidos para {args.trigger} ({len(matches)}):")
+        for item in matches:
+            print(f"  - {item.id} ({item.repo}): {item.title}")
+        return 0
 
     summary = summarize(ips)
     if not args.check:

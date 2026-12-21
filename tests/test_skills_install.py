@@ -315,3 +315,18 @@ class TestCli:
 
         assert exc.value.code == 1
         assert (target / "a").is_dir()
+
+
+def test_windows_symlink_privilege_message(tmp_path, monkeypatch, capsys):
+    _make_skill(tmp_path, "example")
+
+    def denied(*args, **kwargs):
+        error = OSError("privilege")
+        error.winerror = 1314
+        raise error
+
+    monkeypatch.setattr(Path, "symlink_to", denied)
+    with pytest.raises(SystemExit) as exc:
+        main(["--vault", str(tmp_path), "--target", str(tmp_path / "runtime")])
+    assert exc.value.code == 1
+    assert "Modo Desarrollador" in capsys.readouterr().err

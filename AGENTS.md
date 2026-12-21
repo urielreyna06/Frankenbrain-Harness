@@ -1,30 +1,52 @@
 # AGENTS.md
 
-Shared operating contract for **all AI tools** in this repository. Codex,
-OpenCode, and any `AGENTS.md`-aware agent read this file directly. Other tools
-defer here for the shared rules: Claude Code → `CLAUDE.md`, Gemini CLI →
-`GEMINI.md`, GitHub Copilot → `.github/copilot-instructions.md`. Muse Code
-gets FBK skills from `~/.agents/skills`/`~/.claude/skills` and imports
-`hooks/hooks.json`; which instruction file it reads is not verified
-(`docs/PLAN_MULTIHARNESS.md`, "Muse"). Orca hosts the other agents and has no
-instruction file of its own here.
+Shared operating contract for **all AI tools** in this repository. This file
+is the single source of truth at the highest governance level for cross-tool
+rules: Codex, OpenCode, Claude Code, Gemini CLI, GitHub Copilot, Muse Code
+and any `AGENTS.md`-aware agent follow it. Above it only `SOUL.md` sits (the
+project-wide P1-P10 catalog); below it, per-harness adapters (plugins, hooks,
+`GEMINI.md`, `.github/copilot-instructions.md`) translate delivery and must
+not restate or diverge from this contract.
 
-This file is the single source of truth for cross-tool rules. It points to depth
-rather than restating it — do not copy its content into the other instruction
-files.
+There is deliberately **no root `CLAUDE.md`**: Muse Code ignores it when
+`AGENTS.md` exists in the same directory (warning on startup), and Claude
+Code receives this contract via the `SessionStart` bootstrap
+(`hooks/session-start`, see `docs/audits/D014-plugin-context.md`), not via a
+root file. Keeping a second root instruction file caused silent loss of its
+unique rules in Muse and drift between the two files. Do not recreate
+one; put cross-tool rules here and harness-only detail in the adapter section
+below.
 
 ## What this is
 
-A local-first, auditable Python ↔ Obsidian workflow for agentic, spec-driven
-work. Four layers: the Obsidian vault is persistent memory, Python `src/` is the
-deterministic bridge layer, the AI tool is the reasoning/editing layer, and Git
-is the audit trail. Didactic overview + CLI cheat sheet: `docs/GUIDE.md`.
+Build a Python-to-Obsidian workflow for agentic development, spec-driven
+coding, skills telemetry, and session logging. A local-first, auditable
+Python ↔ Obsidian workflow: four layers — the Obsidian vault is persistent
+memory, Python `src/` is the deterministic bridge/execution layer, the AI
+tool is the reasoning/editing layer, and Git is the audit trail and rollback
+safety. Didactic overview + CLI cheat sheet: `docs/GUIDE.md`.
+
+## Python conventions
+
+- `src/` layout, tests in `tests/`, formatted with `black`.
+- Use typed function signatures where practical.
+- Validate vault paths before every read/write operation.
+- Use tests as the source of truth for behavior.
+
+## Current focus and backlog
+
+- Maintain the existing skills telemetry loop across supported harnesses.
+- Keep automation auditable and local-first.
+- Keep the vault taxonomy and bridge contracts consistent.
+- Backlog: read `vault/00_System/backlog.md` through `bin/fbk read_note`; do
+  not maintain a second priority list here or in any harness file.
+- Live bridge inventory: vault `00_System/project-context.md` (architecture)
+  and `30_Skills/skills-index.md` (skill-bridge registry); not restated here.
 
 ## Environment
 
 - Development targets: native Windows (PowerShell, primary daily host since D085/D088) and native Linux (CachyOS). Repo root: the current checkout; vault: `vault/` resolved by `.frankenbrain/frankenbrain-workspace.yaml`. See `docs/CACHYOS-RESUME.md`.
 - Python venv: `.venv`. Config: `.env.skills` and local env files.
-- `src/` layout, tests in `tests/`, formatted with `black`.
 
 ## Arquitectura del loop Ollama → bridge → vault
 
@@ -55,10 +77,13 @@ the conversation as the next `[USER]` turn → the model sees the result and
 proposes the next call or stops. The loop ends on `{"stop": true, ...}`,
 on exhausting `--max-steps`, or on a bridge error (invalid JSON, denied
 tool, invalid args, per-step timeout) — every ending path is one of the
-`exit_code` values in `src/ollama_bridge.py`. In the current baseline the
-vault is read-only from the model's perspective (graph queries and note reads
-only); bounded writes via bridges for local models are gated on P5 + D058
-(`decision-log` 2026-12-08, Option 1). Full contract: vault
+`exit_code` values in `src/ollama_bridge.py`. By default the vault is read-only
+from the model's perspective (graph queries and note reads only). Opt-in bounded
+draft writes (P5) are enabled via `--allow-bounded-writes` (with `--write-prefix`,
+default `00_System/drafts`; `--max-writes`, default `1`; `--max-write-bytes`,
+default `16384`): this exposes only `write_draft_note` to create new `.md` files
+strictly inside the prefix (no overwrites or symlinks, never `decision-log.md`,
+and content is scanned by `secrets_gate`). Full contract: vault
 `10_Specs/spec-ollama-bridge.md`; invocation example: `README.md#bridge-de-ollama`.
 
 ## Non-negotiable principles
@@ -76,9 +101,10 @@ only); bounded writes via bridges for local models are gated on P5 + D058
    are labelled "no verificado"/"estimación" or omitted; never fill gaps by
    inference (dates, similar names) to make an answer look complete (SOUL P6).
 
-Full detail: `CLAUDE.md`. These four are the operating subset used day to day;
-the project-wide P1-P10 catalog (cited elsewhere as e.g. `(P6)`, `(P10)`)
-lives in `SOUL.md`, "2. Core principles".
+Full detail: `SOUL.md`, "2. Core principles" — the project-wide P1-P10
+catalog (cited elsewhere as e.g. `(P6)`, `(P10)`). The list above is the
+operating subset used day to day; it stands alone here so no harness needs
+a second instruction file to receive it.
 
 ## Writing style
 
@@ -132,6 +158,33 @@ At the end of each task, apply the operator's final-report decision in vault
 - Validate vault paths before every read/write; commit before major workflow
   changes.
 
+## Acceptance habits
+
+- Interactive (Rung 1) sessions: show plan before editing, explain files to
+  edit, explain verification commands, commit immediately after green tests,
+  ask if ambiguous, and stop after two failed approaches.
+- Bounded unattended (Rung 2) lanes: enforce D058 + D092 mechanical
+  guardrails, worktree isolation, `local_ci --fast`, and independent advisor
+  gate (`fail_open=false`) per `decision-log` 2026-12-08.
+
+## Adaptadores por harness
+
+Only delivery differs per harness; the contract above does not.
+
+- **Claude Code** — receives this contract via the plugin `SessionStart`
+  bootstrap (`hooks/session-start`), not a root file (D014).
+  `hooks/hooks.json` registers `learning-capture` on SessionEnd/PreCompact
+  and `skill-usage` on PostToolUse `Skill` (new hooks and ECC 2.2.3 apply
+  after restarting Claude or `/reload-plugins`). Claude Code runs hooks
+  with Git Bash; from PowerShell `bash` is WSL.
+- **Muse Code** — reads this `AGENTS.md` directly at the repo root; gets FBK
+  skills from `~/.agents/skills`/`~/.claude/skills` and imports
+  `hooks/hooks.json` (`docs/PLAN_MULTIHARNESS.md`, "Muse"). A root
+  `CLAUDE.md` would be ignored with a warning, so none exists.
+- **Gemini CLI** — `GEMINI.md` is a thin pointer to this file.
+- **GitHub Copilot** — `.github/copilot-instructions.md` is a thin pointer.
+- **Orca** — hosts the other agents; no instruction file of its own here.
+
 ## How to verify
 
 ```bash
@@ -148,8 +201,15 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   (SessionEnd/PreCompact in `hooks/hooks.json`, Stop in `hooks/codex-hooks.json`)
   fills the inbox `~/.local/state/frankenbrain/learning-inbox.jsonl`;
   `hooks/session-start` warns of pending items. Default local model `qwen3:4b`
-  (`FBK_LEARNING_MODEL`). Promotion only with the operator
-  (`python -m src.learning_capture --list`, `--mark`). On Windows test the hook
+  (`FBK_LEARNING_MODEL`). Review with the operator
+  (`python -m src.learning_capture --list`, `--mark`). A quote seen again in a
+  different session is counted (`repeats`, `seen_sessions`); at 2 sessions the
+  entry becomes a `draft` (`--drafts`). `--promote-drafts` (operator-run; no hook
+  calls it) promotes drafts to lesson-memory `rule_candidate`, never `core_rule`:
+  deterministic gates, then `python -m src.local_ci --fast`, `vault_graph`, and
+  `fbk status` after writing the store; on failure the store is restored and the
+  draft stays (3 attempts max).
+  Undo with `--mark <id> rejected` (discards the promoted lesson records). On Windows test the hook
   with Git Bash, not WSL bash: `docs/learning/learning-capture.md`. Recurring
   failures across sessions: `python -m src.retry_episodes --transcripts DIR --group`
   (`failure_signature`).
@@ -201,19 +261,41 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   interactive prompt once, or `--trust-workspace` per run); agy loads it via
   `GEMINI.md`.
 - **CI local-first** — `githooks/pre-push` runs `python -m src.local_ci --fast`
-  (9 checks: vault-links, lesson-memory, black, secrets-gate, diff-guard,
-  harvest-ledger, harvest-manifest, measurable-gate, pytest) and blocks the push if it fails. Enable once per clone with
+  (11 checks: vault-links, lesson-memory, black, secrets-gate, security-check,
+  diff-guard, privacy-guard, harvest-ledger, harvest-manifest, measurable-gate,
+  pytest; output is cp1252-safe on Windows) and blocks the push if it fails. Enable once per clone with
   `git config core.hooksPath githooks` (already active in this checkout);
   conscious escape: `git push --no-verify`. `.github/workflows/ci.yml` is manual
   only (`workflow_dispatch`, Ubuntu; Windows optional via input) so the private
   repo does not burn billable minutes.
+- **CI scope and self-heal** — the Stop-hook CI (`hooks/ci_check.py`, helpers in
+  `src/ci_scope.py`) blocks only on files this session wrote or tracked-modified
+  files; untracked files of other sessions become a non-blocking note ("Archivos
+  ajenos"); missing state fails closed (everything blocks). `src/ci_selfheal.py`
+  (`report --log-file F --source stop|pre-push|manual`, `resolve --key K
+  --commit SHA`, `--dry-run`) opens or closes GitHub issues labeled `ci-selfheal`
+  with redacted, size-capped logs; `src/ci_selfheal_trigger.py` is wired to the
+  `Stop` hook (`hooks/ci_check.py`), firing when `check()` produces blocking
+  failures to launch `src.ci_selfheal report --source stop` in a detached
+  background process once per session and fingerprint (`FBK_CI_SELFHEAL=0`
+  disables it).
+- **Preauthorized orchestration** — `config/orchestration-preauth.json` lists
+  levels (moderado, complejo, critico) for which `src/workload_hook.py` replaces
+  the confirmation text with "Preautorizado ... ejecuta sin pedir confirmación"
+  plus an "Orquesta" directive (width from `fbk quota --width`, >=2 providers,
+  one writer per file); hard stops stay in force. A missing or invalid file
+  means no preauthorization.
+- **Delegates and snapshots** — `src/delegate_dispatch.py` runs the `muse` route
+  on native Windows (`.cmd` shim fed through `--prompt-file`; parses the Muse
+  JSONL event `run.terminal.completed`). `src/vault_git_snapshot.py` skips
+  gitignored personal notes (`ignored_paths` counts them).
 - **Local model per task** — Ollama models are chosen per task, not globally:
   capture uses `qwen3:4b`; tool research in vault checkpoint
   `20_Checkpoints/2026-11-30_fbk-aprendizaje-arquitectura`.
 
 ## Where to read more
 
-- `CLAUDE.md` — full project rules (Claude's source; the shared parts mirror here).
+- `SOUL.md` — project-wide P1-P10 principle catalog, above this file.
 - `docs/GUIDE.md` — system guide + CLI cheat sheet for the bridges.
 - Vault `00_System/` — `session-pack` (live state), `project-context` (re-entry),
   `decision-log` (durable decisions); `10_Specs/` holds the contracts.

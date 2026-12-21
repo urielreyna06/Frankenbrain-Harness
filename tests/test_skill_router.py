@@ -10,6 +10,7 @@ import re
 
 import pytest
 
+from src import skill_router
 from src.skill_router import (
     AMBIGUOUS,
     HIGH_CONFIDENCE,
@@ -19,6 +20,7 @@ from src.skill_router import (
     RouteResult,
     check_route_postconditions,
     compute_catalog_fingerprint,
+    dormant_harvest_notices,
     load_skill_catalog,
     main,
     parse_frontmatter,
@@ -940,3 +942,260 @@ def test_postconditions_reject_selected_above_top_k() -> None:
     bad = _result(AMBIGUOUS, ("a", "b"), (_cand("a", 0.5), _cand("b", 0.4)))
     with pytest.raises(ValueError, match="top_k"):
         check_route_postconditions(bad, cfg)
+
+
+def _write_synthetic_ledger(vault_dir: Path, ips: list[dict]) -> Path:
+    ledger_path = vault_dir / "10_Specs" / "arquitectura" / "harvest-ip-ledger.json"
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_text(
+        json.dumps({"schema_version": "1", "ips": ips}), encoding="utf-8"
+    )
+    return ledger_path
+
+
+def test_cli_emits_dormant_harvest_notice_from_context_and_prompt(
+    synthetic_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_synthetic_ledger(
+        synthetic_vault,
+        [
+            {
+                "id": "test/IP-1",
+                "harvest_note": "vault/10_Specs/arquitectura/n.md",
+                "repo": "org/ui-kit",
+                "title": "Audit determinista de UI",
+                "status": "pending",
+                "evidence": [],
+                "notes": "",
+                "trigger_when": ["frontend"],
+            },
+            {
+                "id": "test/IP-2",
+                "harvest_note": "vault/10_Specs/arquitectura/n.md",
+                "repo": "org/auth-kit",
+                "title": "Check de sesion",
+                "status": "pending",
+                "evidence": [],
+                "notes": "",
+                "trigger_when": ["auth"],
+            },
+        ],
+    )
+
+    code = main(
+        [
+            "--vault",
+            str(synthetic_vault),
+            "--prompt",
+            "build responsive button component",
+            "--files",
+            "src/Button.tsx",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert (
+        "Harvest IPs dormidos para frontend: test/IP-1 (Audit determinista de UI)"
+        in out
+    )
+    assert "test/IP-2" not in out
+
+    code = main(
+        [
+            "--vault",
+            str(synthetic_vault),
+            "--prompt",
+            "revisar flujo auth",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Harvest IPs dormidos para auth: test/IP-2 (Check de sesion)" in out
+    assert "test/IP-1" not in out
+
+
+def test_cli_dormant_notice_does_not_block_on_corrupt_ledger(
+    synthetic_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger_path = (
+        synthetic_vault / "10_Specs" / "arquitectura" / "harvest-ip-ledger.json"
+    )
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_text("{not valid json", encoding="utf-8")
+
+    code = main(
+        [
+            "--vault",
+            str(synthetic_vault),
+            "--prompt",
+            "build frontend component",
+            "--files",
+            "src/App.tsx",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Decision:" in out
+    assert "Harvest IPs dormidos" not in out
+
+
+def test_cli_json_mode_stays_clean_with_dormant_ips(
+    synthetic_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_synthetic_ledger(
+        synthetic_vault,
+        [
+            {
+                "id": "test/IP-1",
+                "harvest_note": "vault/10_Specs/arquitectura/n.md",
+                "repo": "org/ui-kit",
+                "title": "Audit determinista de UI",
+                "status": "pending",
+                "evidence": [],
+                "notes": "",
+                "trigger_when": ["frontend"],
+            }
+        ],
+    )
+    code = main(
+        [
+            "--vault",
+            str(synthetic_vault),
+            "--prompt",
+            "build frontend component",
+            "--files",
+            "src/App.tsx",
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert "decision" in payload
+
+
+def test_cli_dormant_notice_missing_ledger_keeps_routing_working(
+    synthetic_vault: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ledger_path = (
+        synthetic_vault / "10_Specs" / "arquitectura" / "harvest-ip-ledger.json"
+    )
+    assert not ledger_path.exists()
+
+    code = main(
+        [
+            "--vault",
+            str(synthetic_vault),
+            "--prompt",
+            "build frontend component",
+            "--files",
+            "src/App.tsx",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Decision:" in out
+    assert "Harvest IPs dormidos" not in out
+
+
+def test_cli_dormant_notice_skips_silently_on_vault_path_validation_error(
+    synthetic_vault: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src._vault as vault_mod
+
+    def _reject_path(vault: Path, relative_path: str) -> Path:
+        raise ValueError(f"Path escape detected: {relative_path}")
+
+    monkeypatch.setattr(vault_mod, "resolve_note", _reject_path)
+
+    code = main(
+        [
+            "--vault",
+            str(synthetic_vault),
+            "--prompt",
+            "build frontend component",
+            "--files",
+            "src/App.tsx",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Decision:" in out
+    assert "Harvest IPs dormidos" not in out
+
+
+def test_dormant_notices_skips_cwd_scan_when_no_ledger_or_no_triggers(
+    synthetic_vault: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    (work_dir / "App.tsx").write_text(
+        "export const App = () => null;", encoding="utf-8"
+    )
+
+    scan_calls: list[Path] = []
+    real_scan = skill_router._shallow_scan_cwd
+
+    def _spy_scan(cwd: Path) -> list[str]:
+        scan_calls.append(cwd)
+        return real_scan(cwd)
+
+    monkeypatch.setattr(skill_router, "_shallow_scan_cwd", _spy_scan)
+
+    # 1. Missing ledger: must not scan cwd.
+    assert (
+        dormant_harvest_notices("revisar proyecto", synthetic_vault, cwd=work_dir) == []
+    )
+    assert scan_calls == []
+
+    # 2. Ledger exists but has no rows with trigger_when: must not scan cwd.
+    _write_synthetic_ledger(
+        synthetic_vault,
+        [
+            {
+                "id": "test/IP-plain",
+                "harvest_note": "vault/10_Specs/arquitectura/n.md",
+                "repo": "org/ui-kit",
+                "title": "Sin trigger",
+                "status": "pending",
+                "evidence": [],
+                "notes": "",
+            }
+        ],
+    )
+    assert (
+        dormant_harvest_notices("revisar proyecto", synthetic_vault, cwd=work_dir) == []
+    )
+    assert scan_calls == []
+
+    # 3. Ledger has trigger_when, but prompt already matches all triggered domains: no scan.
+    _write_synthetic_ledger(
+        synthetic_vault,
+        [
+            {
+                "id": "test/IP-1",
+                "harvest_note": "vault/10_Specs/arquitectura/n.md",
+                "repo": "org/ui-kit",
+                "title": "Audit determinista de UI",
+                "status": "pending",
+                "evidence": [],
+                "notes": "",
+                "trigger_when": ["frontend"],
+            }
+        ],
+    )
+    notices = dormant_harvest_notices("revisar frontend", synthetic_vault, cwd=work_dir)
+    assert notices == [
+        "Harvest IPs dormidos para frontend: test/IP-1 (Audit determinista de UI)"
+    ]
+    assert scan_calls == []
+
+    # 4. Prompt lacks the triggered domain, so cwd scan runs and finds frontend via App.tsx.
+    notices = dormant_harvest_notices("revisar proyecto", synthetic_vault, cwd=work_dir)
+    assert notices == [
+        "Harvest IPs dormidos para frontend: test/IP-1 (Audit determinista de UI)"
+    ]
+    assert scan_calls == [work_dir]

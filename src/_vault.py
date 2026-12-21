@@ -31,6 +31,20 @@ _GIT_TIMEOUT = 5
 #: directory named ``20_Checkpoints_archive`` is not caught by accident.
 GUARDED_SEGMENT = "20_Checkpoints"
 
+#: Root-level plugin directories are not note-writing destinations.
+DENIED_WRITE_FAMILIES = frozenset(
+    {
+        ".obsidian",
+        ".claude",
+        ".claudian",
+        ".copilot",
+        ".opencode",
+        ".smart-env",
+        "claude_sessions",
+        ".frankenbrain",
+    }
+)
+
 
 def is_guarded_path(file_path: object) -> bool:
     """True when *file_path* lies inside a ``20_Checkpoints`` directory.
@@ -333,11 +347,17 @@ def write_note_file(
 
     Raises:
         LockTimeout: another process held the writer lock past *lock_timeout*.
-        ValueError: the path escapes the vault boundary.
+        ValueError: the path escapes the vault boundary or targets a plugin directory.
         FileExistsError: the note already exists and *force* is False.
         VaultMovedError: the vault is not in the state *expect_head* names.
     """
     note_path = resolve_note(vault, relative_path)
+    relative_parts = note_path.relative_to(vault.resolve()).parts
+    if relative_parts and relative_parts[0].casefold() in DENIED_WRITE_FAMILIES:
+        raise ValueError(
+            f"Writing to plugin directory '{relative_parts[0]}' is not allowed: "
+            f"'{relative_path}'."
+        )
 
     # Everything from here to the replace runs under the writer lock. Checking
     # HEAD outside it would answer a question about a state that another

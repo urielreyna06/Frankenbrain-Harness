@@ -9,6 +9,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from src import public_export
 from src.public_export import (
     PRIVATE_MEMORY,
     PUBLIC_WHITELIST,
@@ -123,3 +126,30 @@ def test_export_dry_run_writes_nothing(tmp_path: Path, capsys) -> None:
     out = capsys.readouterr().out
     assert "would be exported" in out
     assert "vault/20_Checkpoints/private.md" not in out
+
+
+def test_public_export_requires_shared_instructions_without_root_claude():
+    assert "AGENTS.md" in PUBLIC_WHITELIST
+    assert "CLAUDE.md" not in PUBLIC_WHITELIST
+
+
+@pytest.mark.parametrize(
+    "failure", [128, OSError("git unavailable"), subprocess.TimeoutExpired("git", 10)]
+)
+def test_git_failure_aborts_export(tmp_path, monkeypatch, capsys, failure):
+    def fail_run(args, **kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return subprocess.CompletedProcess(args, failure, "", "fatal: broken index")
+
+    monkeypatch.setattr(public_export.subprocess, "run", fail_run)
+
+    with pytest.raises(RuntimeError, match="git ls-files"):
+        plan_export(tmp_path)
+    with pytest.raises(RuntimeError, match="git ls-files"):
+        export_dry_run(tmp_path)
+    assert public_export.main(["--root", str(tmp_path)]) == 1
+    error = capsys.readouterr().err
+    assert "public export failed" in error
+    assert "git ls-files" in error
+    assert str(failure) in error

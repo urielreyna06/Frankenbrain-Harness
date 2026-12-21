@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Sequence
 
 _GIT_TIMEOUT = 10
+_GIT_STDERR_LIMIT = 1000
 
 # Redistributable artifacts, reviewed for T17. Everything else in the repo is
 # private by default: the whitelist is the complete public surface.
@@ -32,7 +33,6 @@ PUBLIC_WHITELIST: tuple[str, ...] = (
     "SETUP.md",
     "AGENT.md",
     "AGENTS.md",
-    "CLAUDE.md",
     "GEMINI.md",
     # Bootstrap / runtime / code
     "bootstrap.sh",
@@ -74,10 +74,13 @@ def _tracked_files(root: Path) -> set[str]:
             text=True,
             timeout=_GIT_TIMEOUT,
         )
-    except (OSError, subprocess.SubprocessError):
-        return set()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"git ls-files failed in {root}: {exc}") from exc
     if completed.returncode != 0:
-        return set()
+        raise RuntimeError(
+            f"git ls-files failed in {root} (exit {completed.returncode}): "
+            f"{completed.stderr.strip()[:_GIT_STDERR_LIMIT]}"
+        )
     return {line for line in completed.stdout.splitlines() if line.strip()}
 
 
@@ -146,7 +149,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--root", default=".", help="Core repository root.")
     args = parser.parse_args(argv)
-    return export_dry_run(Path(args.root))
+    try:
+        return export_dry_run(Path(args.root))
+    except RuntimeError as exc:
+        print(f"public export failed: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

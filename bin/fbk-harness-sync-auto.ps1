@@ -8,6 +8,8 @@ if ($env:FBK_HARNESS_SYNC_DISABLE -eq '1') {
 }
 
 $root = Split-Path -Parent $PSScriptRoot
+# The scheduled task starts in System32; `python -m src.harness_sync` needs the repo root.
+Set-Location $root
 $mirror = Join-Path $root '.frankenbrain\frankenbrain-harness'
 $py = if ($env:FRANKENBRAIN_PYTHON) { $env:FRANKENBRAIN_PYTHON } else { Join-Path $env:LOCALAPPDATA 'frankenbrain\venv\Scripts\python.exe' }
 $state = if ($env:FBK_STATE_DIR) { $env:FBK_STATE_DIR } else { Join-Path $HOME '.local\state\frankenbrain' }

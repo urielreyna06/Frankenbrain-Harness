@@ -6,15 +6,18 @@ Direct work is only possible with an explicit, recorded authorization.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import tomllib
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -29,6 +32,7 @@ from src.delegate_fallback import (
 from src.delegate_record import DispatchRecord
 from src.delegate_scope import ScopeError, check_scope, guarded_run
 from src.delegate_validate import persist_if_valid, validate_output
+from src.file_lock import lock_exclusive, unlock
 
 
 @dataclass(frozen=True)
@@ -239,7 +243,7 @@ def resolve_launcher(
     argv: list[str],
     *,
     windows: bool = os.name == "nt",
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
 ) -> list[str]:
     """Resolve ``argv[0]`` on Windows, where CreateProcess ignores PATHEXT.
 
@@ -249,7 +253,7 @@ def resolve_launcher(
     """
     if not windows:
         return argv
-    path = which(argv[0])
+    path = (which or shutil.which)(argv[0])
     if path is None:
         raise FileNotFoundError(argv[0])
     if path.lower().endswith((".cmd", ".bat")) and any(
@@ -259,16 +263,246 @@ def resolve_launcher(
     return [path, *argv[1:]]
 
 
-def spawn(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-    """The real ``run`` for ``main``: ``subprocess.run`` on a resolved argv.
+OPENCODE_LOCK_RELATIVE_PATH = Path(".frankenbrain") / "opencode.lock"
+"""Gitignored lock file serialising OpenCode across processes (012-R06)."""
 
-    Text mode decodes as UTF-8 (the CLIs' output); Windows' locale default
-    (cp1252) raised UnicodeDecodeError in the reader thread.
+OPENCODE_LOCK_POLL_S = 0.05
+
+
+class OpenCodeLockTimeout(TimeoutError):
+    """Another process held the OpenCode lock past the wait timeout."""
+
+    def __init__(self, path: Path, timeout: float) -> None:
+        self.path = path
+        self.timeout = timeout
+        super().__init__(
+            f"Could not acquire the OpenCode lock at {path} within {timeout:g}s. "
+            "Another OpenCode process is running."
+        )
+
+
+@contextmanager
+def opencode_lock(lock_path: Path, *, timeout: float) -> Iterator[Path]:
+    """Hold the cross-process OpenCode lock; always release on exit.
+
+    Reuses the kernel lock primitives of :mod:`src.file_lock` (``msvcrt``
+    on Windows, ``fcntl`` on POSIX): the kernel drops the lock if the
+    holding process dies. The file is never unlinked, so two processes
+    cannot end up locking different inodes. Non-blocking attempts are
+    polled until ``timeout`` because blocking flock/msvcrt calls cannot
+    be bounded portably.
     """
-    if kwargs.get("text"):
-        kwargs.setdefault("encoding", "utf-8")
-        kwargs.setdefault("errors", "replace")
-    return subprocess.run(resolve_launcher(command), **kwargs)
+    if timeout < 0:
+        raise ValueError("opencode lock timeout must be non-negative")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                lock_exclusive(descriptor, blocking=False)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise OpenCodeLockTimeout(lock_path, timeout) from exc
+                time.sleep(OPENCODE_LOCK_POLL_S)
+        try:
+            yield lock_path
+        finally:
+            unlock(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+_IS_WINDOWS = os.name == "nt"
+CLEANUP_TIMEOUT_S = 2.0
+TASKKILL_TIMEOUT_S = 10.0
+CleanupOutcome = Literal["verified", "unverifiable", "failed"]
+
+
+class ProcessTreeKillError(OSError):
+    """Cleanup failed or the death of the full tree cannot be verified."""
+
+    def __init__(self, outcome: CleanupOutcome) -> None:
+        self.reason = f"cleanup_{outcome}"
+        super().__init__(self.reason)
+
+
+def _close_parent_pipes(process: subprocess.Popen) -> bool:
+    """Close every unbuffered parent stream without draining inherited pipes."""
+    closed = True
+    for stream in (process.stdin, process.stdout, process.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                closed = False
+    return closed
+
+
+def _kill_and_reap(process: subprocess.Popen) -> None:
+    """Bound the fallback to killing/reaping just this process."""
+    try:
+        process.kill()
+        process.wait(timeout=CLEANUP_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        # The caller already reports tree cleanup as failed.
+        pass
+    finally:
+        _close_parent_pipes(process)
+
+
+def _kill_process_tree(process: subprocess.Popen) -> CleanupOutcome:
+    """Attempt tree cleanup; taskkill success cannot prove orphan death."""
+    if _IS_WINDOWS:
+        killer = None
+        try:
+            killer = subprocess.Popen(
+                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if killer.wait(timeout=TASKKILL_TIMEOUT_S) == 0:
+                return "unverifiable"
+        except (OSError, subprocess.SubprocessError):
+            if killer is not None:
+                _kill_and_reap(killer)
+        except BaseException:
+            try:
+                if killer is not None:
+                    _kill_and_reap(killer)
+            finally:
+                _kill_and_reap(process)
+            raise
+        process.kill()
+        return "failed"
+    try:
+        # spawn creates a new session: the group ID remains the original PID
+        # even when the leader exits before its descendants.
+        os.killpg(process.pid, signal.SIGKILL)
+        return "verified"
+    except ProcessLookupError:
+        return "verified"
+    except OSError:
+        process.kill()
+        return "failed"
+
+
+def _cleanup_process(process: subprocess.Popen) -> CleanupOutcome:
+    """Bound reaping and close pipes even when killing or waiting fails."""
+    outcome: CleanupOutcome = "failed"
+    try:
+        outcome = _kill_process_tree(process)
+        process.wait(timeout=CLEANUP_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        if outcome == "verified":
+            outcome = "unverifiable"
+    except (OSError, subprocess.SubprocessError):
+        outcome = "failed"
+    finally:
+        closed = _close_parent_pipes(process)
+    return outcome if closed else "failed"
+
+
+def _pipe_options(
+    options: dict[str, Any], input_data: Any, capture: bool, stack: ExitStack
+) -> dict[str, Any]:
+    """Use binary files so inherited handles cannot block pipe reader/writer threads."""
+    if input_data is not None and "stdin" in options:
+        raise ValueError("stdin and input arguments may not both be used")
+    if capture and ("stdout" in options or "stderr" in options):
+        raise ValueError("stdout and stderr may not be used with capture_output")
+    streams = {}
+    if input_data is not None:
+        stdin = stack.enter_context(tempfile.TemporaryFile())
+        stdin.write(input_data)
+        stdin.seek(0)
+        streams["stdin"] = stdin
+    if capture:
+        streams = {
+            **streams,
+            "stdout": stack.enter_context(tempfile.TemporaryFile()),
+            "stderr": stack.enter_context(tempfile.TemporaryFile()),
+        }
+    return {**options, **streams, "bufsize": 0}
+
+
+def _decode_output(value: bytes | None, encoding: str, errors: str) -> str | None:
+    if value is None:
+        return None
+    return value.decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _run_bounded(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+    """Avoid buffered-reader locks and all implicit Popen context waits."""
+    options = dict(kwargs)
+    timeout = options.pop("timeout", None)
+    if timeout is None:
+        timeout = DEFAULT_TIMEOUT_S
+    check = options.pop("check", False)
+    input_data = options.pop("input", None)
+    capture = options.pop("capture_output", False)
+    text = options.pop("text", False)
+    text = options.pop("universal_newlines", False) or text
+    encoding = options.pop("encoding", None)
+    errors = options.pop("errors", None) or "replace"
+    text = text or encoding is not None
+    if text and input_data is not None:
+        input_data = input_data.replace("\n", os.linesep).encode(
+            encoding or "utf-8", errors
+        )
+    with ExitStack() as stack:
+        popen_options = _pipe_options(options, input_data, capture, stack)
+        process = subprocess.Popen(command, **popen_options)
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except BaseException as error:
+            outcome = _cleanup_process(process)
+            if isinstance(error, subprocess.TimeoutExpired) and outcome != "verified":
+                raise ProcessTreeKillError(outcome) from error
+            raise
+        if not _close_parent_pipes(process):
+            raise OSError("failed to close parent streams")
+        if capture:
+            popen_options["stdout"].seek(0)
+            popen_options["stderr"].seek(0)
+            stdout = popen_options["stdout"].read()
+            stderr = popen_options["stderr"].read()
+    if text:
+        stdout = _decode_output(stdout, encoding or "utf-8", errors)
+        stderr = _decode_output(stderr, encoding or "utf-8", errors)
+    done = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    if check:
+        done.check_returncode()
+    return done
+
+
+def spawn(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+    """Run a resolved argv with bounded waits and explicit tree cleanup."""
+    options = dict(kwargs)
+    if _IS_WINDOWS:
+        options["creationflags"] = options.get("creationflags", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+        )
+    else:
+        options["start_new_session"] = True
+    launcher = shutil.which(command[0]) if _IS_WINDOWS else None
+    if (
+        command[0] == "muse"
+        and launcher
+        and launcher.lower().endswith((".cmd", ".bat"))
+    ):
+        with tempfile.TemporaryDirectory(prefix="fbk-muse-") as prompt_dir:
+            prompt_path = Path(prompt_dir) / "prompt.txt"
+            prompt_path.write_text(command[-1], encoding="utf-8")
+            safe_command = [*command[:-2], "--prompt-file", str(prompt_path)]
+            return _run_bounded(
+                resolve_launcher(safe_command, windows=_IS_WINDOWS), **options
+            )
+    return _run_bounded(resolve_launcher(command, windows=_IS_WINDOWS), **options)
 
 
 @dataclass(frozen=True)
@@ -314,6 +548,7 @@ def _extract_text(stdout: str, result_key: str = "result") -> str:
 def _extract_muse_text(stdout: str) -> str | None:
     """Read the final answer from Muse JSONL; refuse missing or error results."""
     answer = None
+    deltas: list[str] = []
     try:
         for line in stdout.splitlines():
             if not line.strip():
@@ -325,6 +560,26 @@ def _extract_muse_text(stdout: str) -> str | None:
                 if event.get("is_error") is True:
                     return None
                 answer = event.get("result")
+            elif event.get("payload_type") == "run.output.delta":
+                payload = event.get("payload")
+                if not isinstance(payload, dict):
+                    return None
+                delta = payload.get("delta", payload.get("text"))
+                if not isinstance(delta, str):
+                    return None
+                deltas.append(delta)
+            elif event.get("payload_type") == "run.terminal.completed":
+                payload = event.get("payload")
+                if not isinstance(payload, dict):
+                    return None
+                if payload.get("terminal") != "completed" or payload.get("reason"):
+                    return None
+                answer = payload.get("text")
+                if answer is None or (isinstance(answer, str) and not answer.strip()):
+                    answer = "".join(deltas)
+                deltas = []
+            elif str(event.get("payload_type", "")).startswith("run.terminal."):
+                return None
     except ValueError:
         return None
     return answer if isinstance(answer, str) and answer.strip() else None
@@ -377,8 +632,17 @@ def dispatch(
     startup_timeout_s: int | None = None,
     timeout_s: int | None = None,
     executor_available: bool = True,
+    opencode_lock_timeout_s: float | None = None,
 ) -> DispatchResult:
-    """Run ``task`` with bounded retries, budget and per-attempt logging."""
+    """Run ``task`` with bounded retries, budget and per-attempt logging.
+
+    An ``opencode:`` attempt runs under the cross-process OpenCode lock
+    (012-R06), acquired before launch and released on every outcome.
+    ``opencode_lock_timeout_s`` bounds the wait for that lock; the
+    default waits up to the attempt's own execution timeout, after
+    which the attempt fails as ``opencode_lock_timeout`` without
+    launching anything.
+    """
     total_timeout_s = (
         timeout_s
         if timeout_s is not None
@@ -386,6 +650,13 @@ def dispatch(
     )
     if total_timeout_s < 1:
         raise ValueError("timeout must be positive")
+    lock_timeout_s = (
+        float(total_timeout_s)
+        if opencode_lock_timeout_s is None
+        else opencode_lock_timeout_s
+    )
+    if lock_timeout_s < 0:
+        raise ValueError("opencode lock timeout must be non-negative")
     paths = [str(a) for a in allowlist]
     records: list[DispatchRecord] = []
 
@@ -430,26 +701,59 @@ def dispatch(
         started = time.monotonic()
         stdout, stderr, code, timed_out = "", "", None, False
         try:
-            real_cwd, _ = check_scope(current.cwd, current.repo, paths)
+            real_cwd, real_repo = check_scope(current.cwd, current.repo, paths)
             extra = (
                 {"input": current.prompt}
                 if current.route.startswith(STDIN_ROUTES)
                 else {}
             )
-            done = guarded_run(
-                run,
-                build_command(current, real_cwd),
-                cwd=current.cwd,
-                repo=current.repo,
-                allowlist=paths,
-                timeout=total_timeout_s,
-                capture_output=True,
-                text=True,
-                **extra,
-            )
+
+            def launch() -> Any:
+                return guarded_run(
+                    run,
+                    build_command(current, real_cwd),
+                    cwd=current.cwd,
+                    repo=current.repo,
+                    allowlist=paths,
+                    timeout=total_timeout_s,
+                    capture_output=True,
+                    text=True,
+                    **extra,
+                )
+
+            if current.route.startswith("opencode:"):
+                lock_path = real_repo / OPENCODE_LOCK_RELATIVE_PATH
+                try:
+                    with opencode_lock(lock_path, timeout=lock_timeout_s):
+                        done = launch()
+                except OpenCodeLockTimeout:
+                    log(
+                        replace(
+                            gate.record,
+                            route=current.route,
+                            reason="opencode_lock_timeout",
+                            duration_s=round(time.monotonic() - started, 3),
+                            attempt=attempt,
+                        )
+                    )
+                    return result("failed", None, "opencode_lock_timeout")
+            else:
+                done = launch()
             stdout, stderr, code = done.stdout or "", done.stderr or "", done.returncode
         except subprocess.TimeoutExpired:
             timed_out = True
+        except ProcessTreeKillError as error:
+            log(
+                replace(
+                    gate.record,
+                    route=current.route,
+                    reason=error.reason,
+                    exit_status="timeout",
+                    duration_s=round(time.monotonic() - started, 3),
+                    attempt=attempt,
+                )
+            )
+            return result("failed", None, error.reason)
         except ScopeError as error:
             log(replace(gate.record, route=current.route, reason=error.reason))
             return result("blocked", None, error.reason)

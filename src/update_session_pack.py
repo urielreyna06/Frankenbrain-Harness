@@ -482,7 +482,11 @@ def update_session_pack(
         )
 
     if snapshot:
-        snapshot_vault(vault, only_paths=[pack_path])
+        snapshot_result = snapshot_vault(vault, only_paths=[pack_path])
+        if snapshot_result.files_changed == 0 and snapshot_result.ignored_paths:
+            print(
+                "snapshot omitido: rutas ignoradas por .gitignore (notas personales locales)"
+            )
 
     return pack_path
 

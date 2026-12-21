@@ -39,6 +39,55 @@ def test_write_note_creates_file(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == "# Hello\n\nContent."
 
 
+@pytest.mark.parametrize(
+    "family",
+    [
+        ".obsidian",
+        ".claude",
+        ".claudian",
+        ".copilot",
+        ".opencode",
+        ".smart-env",
+        "Claude_Sessions",
+        ".frankenbrain",
+    ],
+)
+@pytest.mark.parametrize("variant", ["original", "uppercase", "windows"])
+def test_write_note_rejects_plugin_families(
+    tmp_path: Path, family: str, variant: str
+) -> None:
+    if variant == "windows" and Path("a\\b").parts != ("a", "b"):
+        pytest.skip("The host path resolver does not normalize Windows separators")
+    folder = family.upper() if variant == "uppercase" else family
+    separator = "\\" if variant == "windows" else "/"
+    relative_path = f"{folder}{separator}x.md"
+
+    with pytest.raises(ValueError, match="plugin directory"):
+        write_note(tmp_path, relative_path, "blocked")
+
+    assert not (tmp_path / folder / "x.md").exists()
+    assert not (tmp_path / folder).exists()
+
+
+def test_write_note_rejects_plugin_overwrite_even_with_force(tmp_path: Path) -> None:
+    target = tmp_path / ".obsidian" / "x.md"
+    target.parent.mkdir()
+    target.write_text("original", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="plugin directory"):
+        write_note(tmp_path, ".obsidian/x.md", "replacement", force=True)
+
+    assert target.read_text(encoding="utf-8") == "original"
+
+
+@pytest.mark.parametrize("relative_path", ["10_Specs/x.md", "10_Specs/.obsidian/x.md"])
+def test_write_note_allows_normal_notes(tmp_path: Path, relative_path: str) -> None:
+    path = write_note(tmp_path, relative_path, "normal note")
+
+    assert path == tmp_path / relative_path
+    assert path.read_text(encoding="utf-8") == "normal note"
+
+
 def test_write_note_returns_resolved_path(tmp_path: Path) -> None:
     path = write_note(tmp_path, "note.md", "content")
     assert path == tmp_path / "note.md"

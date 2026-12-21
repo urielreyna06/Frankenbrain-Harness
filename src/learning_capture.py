@@ -863,17 +863,13 @@ def _gate_summary(output: str) -> str:
     return text[:GATE_SUMMARY_MAX_CHARS]
 
 
-def _run_ci_gate(vault: Path) -> str | None:
-    """Run ``python -m src.local_ci --fast``; ``None`` = pass, else the reason.
-
-    *vault* must be the real vault (local_ci reads its specs from it), never the
-    directory of an overridden lesson store.
-    """
-    command = [sys.executable, "-m", "src.local_ci", "--fast", "--vault", str(vault)]
+def _run_gate_command(
+    label: str, command: list[str], cwd: Path, *, summarize_local_ci: bool = False
+) -> str | None:
     try:
         done = subprocess.run(
             command,
-            cwd=Path(__file__).resolve().parent.parent,
+            cwd=cwd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -881,12 +877,54 @@ def _run_ci_gate(vault: Path) -> str | None:
             timeout=CI_GATE_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return f"local_ci could not run: {type(exc).__name__}"
+        return f"{label} could not run: {type(exc).__name__}"
     if done.returncode != 0:
-        summary = _gate_summary(done.stdout or "")
-        reason = f"local_ci --fast exit {done.returncode}"
-        return f"{reason}: {summary}" if summary else reason
+        reason = f"{label} exit {done.returncode}"
+        if summarize_local_ci:
+            summary = _gate_summary(done.stdout or "")
+            if summary:
+                return f"{reason}: {summary}"
+        return reason
     return None
+
+
+def _run_ci_gate(vault: Path) -> str | None:
+    """Run ``local_ci --fast``, ``vault_graph``, and ``status``.
+
+    ``vault_graph`` uses its default output so the derived local
+    ``.frankenbrain/graph.json`` is regenerated before ``status`` checks
+    graph freshness. Returns ``None`` on pass, else the failure reason.
+    *vault* must be the real vault (local_ci reads its specs from it), never
+    the directory of an overridden lesson store.
+    """
+    repo = Path(__file__).resolve().parent.parent
+    err = _run_gate_command(
+        "local_ci --fast",
+        [sys.executable, "-m", "src.local_ci", "--fast", "--vault", str(vault)],
+        repo,
+        summarize_local_ci=True,
+    )
+    if err is not None:
+        return err
+    err = _run_gate_command(
+        "vault_graph",
+        [
+            sys.executable,
+            "-m",
+            "src.vault_graph",
+            "--vault",
+            str(vault),
+            "--no-telemetry",
+        ],
+        repo,
+    )
+    if err is not None:
+        return err
+    return _run_gate_command(
+        "status",
+        [sys.executable, "-m", "src.status", "--vault", str(vault)],
+        repo,
+    )
 
 
 def _has_secret(text: str) -> bool:
@@ -959,12 +997,13 @@ def promote_drafts(ci_gate: bool = True) -> dict[str, Any] | None:
     Safe-zone gates (decision-log 2026-11-29): in-process deterministic gates
     per entry (lesson_memory validation, secret scan of every new record,
     learned-rules size cap), then the store is written under the vault writer
-    lock and ``python -m src.local_ci --fast`` runs as the full gate. If that
-    fails, times out or cannot run, the store's previous bytes are restored
-    (or the file removed) and the entries stay drafts. Failures record
+    lock and ``local_ci --fast``, ``vault_graph`` (regenerating the derived
+    ``.frankenbrain/graph.json``), and ``status`` run as the full gate. If any
+    check fails, times out or cannot run, the store's previous bytes are
+    restored (or the file removed) and the entries stay drafts. Failures record
     ``promote_error`` and ``promote_attempts``; after ``MAX_PROMOTE_ATTEMPTS``
     an entry is no longer retried. An unreadable store aborts the whole run.
-    ``ci_gate=False`` (``--no-ci-gate``) exists for tests only.
+    ``ci_gate=False`` exists for tests only.
     """
     target = inbox_path()
     store_path = lesson_store_path()
@@ -1009,6 +1048,8 @@ def promote_drafts(ci_gate: bool = True) -> dict[str, Any] | None:
         except VaultProblem:
             reason = "local_ci could not run: vault unresolved"
         if reason is not None:
+            # No need to restore .frankenbrain/graph.json: it is derived state
+            # and the next vault_graph run regenerates it.
             restored = _restore_store(store_path, written, previous)
             suffix = "" if restored else " (store changed meanwhile: not restored)"
             outcome = {
@@ -1146,11 +1187,6 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="promote drafts to lesson-memory rule_candidate (never core_rule)",
     )
-    parser.add_argument(
-        "--no-ci-gate",
-        action="store_true",
-        help="TESTS ONLY: skip the local_ci --fast gate of --promote-drafts",
-    )
     parser.add_argument("--count", action="store_true", help="count pending")
     parser.add_argument(
         "--mark", nargs=2, metavar=("ID", "STATUS"), help="accepted|rejected"
@@ -1186,7 +1222,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.promote_drafts:
         try:
-            summary = promote_drafts(ci_gate=not args.no_ci_gate)
+            summary = promote_drafts()
         except (OSError, ValueError, VaultProblem, LockTimeout) as exc:
             print(f"promote-drafts failed: {exc}", file=sys.stderr)
             return 1

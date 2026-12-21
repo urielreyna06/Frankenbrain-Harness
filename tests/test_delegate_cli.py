@@ -8,13 +8,45 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from src.delegate_dispatch import main
+from src.delegate_dispatch import main, spawn
 from tests.fixtures_delegate import make_fake_run, make_repos
 
 CORE = Path(__file__).resolve().parents[1]
+
+
+def test_muse_cmd_uses_prompt_file_for_quoted_prompt(monkeypatch):
+    prompt = 'Say "ok" & keep spaces'
+    captured = {}
+
+    def fake_popen(argv, **kwargs):
+        captured["argv"] = argv
+        captured["path"] = Path(argv[argv.index("--prompt-file") + 1])
+        captured["prompt"] = captured["path"].read_text(encoding="utf-8")
+        assert kwargs.get("shell") is not True
+        return SimpleNamespace(
+            returncode=0,
+            stdin=None,
+            stdout=None,
+            stderr=None,
+            communicate=lambda **kw: (b"ok", b""),
+        )
+
+    monkeypatch.setattr(
+        "src.delegate_dispatch.shutil.which", lambda _: "C:/muse/muse.cmd"
+    )
+    monkeypatch.setattr("src.delegate_dispatch.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("src.delegate_dispatch._IS_WINDOWS", True)
+    result = spawn(["muse", "exec", "--json", "--", prompt], text=True)
+    assert result.stdout == "ok"
+    assert captured["argv"][0] == "C:/muse/muse.cmd"
+    assert captured["prompt"] == prompt
+    assert prompt not in captured["argv"]
+    assert "--prompt-file" in captured["argv"]
+    assert not captured["path"].exists()
 
 
 def _write_config(tmp_path, body=None) -> Path:
@@ -286,3 +318,70 @@ def test_malformed_toml_is_config_invalid(tmp_path, capsys, monkeypatch):
 
     assert (code, summary["reason"]) == (3, "config_invalid")
     assert fake.calls == 0
+
+
+def _muse_terminal(terminal, text, reason=None):
+    return json.dumps(
+        {
+            "schema_version": 1,
+            "record_type": "event",
+            "payload_type": f"run.terminal.{terminal}",
+            "payload": {
+                "kind": "run_terminal",
+                "reason": reason,
+                "terminal": terminal,
+                "text": text,
+            },
+        }
+    )
+
+
+def test_extract_muse_text_new_schema_success():
+    from src.delegate_dispatch import _extract_muse_text
+
+    assert _extract_muse_text(_muse_terminal("completed", "ok")) == "ok"
+
+
+def test_extract_muse_text_new_schema_failed_terminal():
+    from src.delegate_dispatch import _extract_muse_text
+
+    assert _extract_muse_text(_muse_terminal("failed", "boom")) is None
+    assert _extract_muse_text(_muse_terminal("cancelled", "x")) is None
+    assert _extract_muse_text(_muse_terminal("completed", "x", reason="err")) is None
+
+
+def test_extract_muse_text_new_schema_mixed_records_uses_last():
+    from src.delegate_dispatch import _extract_muse_text
+
+    usage = json.dumps(
+        {
+            "record_type": "event",
+            "payload_type": "run_usage",
+            "payload": {"text": "ignored"},
+        }
+    )
+    out = "\n".join(
+        [
+            usage,
+            _muse_terminal("completed", "first"),
+            usage,
+            _muse_terminal("completed", "last"),
+        ]
+    )
+    assert _extract_muse_text(out) == "last"
+
+
+def test_extract_muse_text_old_schema_still_works():
+    from src.delegate_dispatch import _extract_muse_text
+
+    ok = json.dumps({"type": "result", "result": "hi", "is_error": False})
+    bad = json.dumps({"type": "result", "result": "hi", "is_error": True})
+    assert _extract_muse_text(ok) == "hi"
+    assert _extract_muse_text(bad) is None
+    assert _extract_muse_text("not json") is None
+
+
+def test_extract_muse_text_empty_text_is_none():
+    from src.delegate_dispatch import _extract_muse_text
+
+    assert _extract_muse_text(_muse_terminal("completed", "  ")) is None

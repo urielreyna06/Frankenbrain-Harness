@@ -96,7 +96,7 @@ def test_dry_run_reports_changes_without_writing(tmp_path: Path, monkeypatch):
     core = _make_core(tmp_path / "core")
     mirror = tmp_path / "mirror"
     mirror.mkdir()
-    (mirror / ".git").mkdir()
+    _git(mirror, "init", "-q")
     monkeypatch.setattr(harness_sync, "validate_whitelist", lambda _: [])
 
     result = harness_sync.sync_to_mirror(core, mirror, dry_run=True)
@@ -172,3 +172,122 @@ def test_cli_aborts_commit_when_privacy_scan_finds_issue(tmp_path: Path, monkeyp
 
     assert code == 1
     assert not list(mirror.glob(".git/refs/heads/*"))
+
+
+@pytest.mark.parametrize("status", [1, 2])
+def test_secrets_gate_blocks_mirror_commit(tmp_path, monkeypatch, status):
+    from src import secrets_gate
+
+    core = _make_core(tmp_path / "core")
+    mirror = tmp_path / "mirror"
+    _git(tmp_path, "init", "-q", str(mirror))
+    monkeypatch.setattr(harness_sync, "validate_whitelist", lambda _: [])
+    monkeypatch.setattr(harness_sync.privacy_guard, "scan_repo", lambda _: ([], 1))
+
+    def reject(args):
+        assert args == ["--tracked", "--root", str(mirror)]
+        assert _git(mirror, "ls-files")
+        return status
+
+    monkeypatch.setattr(secrets_gate, "main", reject)
+    assert (
+        harness_sync.main(
+            ["--core", str(core), "--mirror", str(mirror), "--commit", "publish"]
+        )
+        == 1
+    )
+    assert not _git(mirror, "branch", "--list")
+
+
+def test_harness_readme_links_resolve_in_mirror():
+    import re
+
+    core = Path(__file__).resolve().parents[1]
+    plan = {item.dest for item in harness_sync.build_sync_plan(core)}
+    source = core / "docs/README-HARNESS.md"
+    readme = (source if source.exists() else core / "README.md").read_text(
+        encoding="utf-8"
+    )
+    assert 'src="assets/banner.svg"' in readme
+    for link in re.findall(r'(?:src="|\]\()([^")]+)', readme):
+        if not link.startswith(("https://", "#")):
+            assert link.split("#")[0] in plan
+
+
+@pytest.fixture
+def failing_sync(tmp_path, monkeypatch):
+    core = _make_core(tmp_path / "core")
+    mirror = tmp_path / "mirror"
+    mirror.mkdir()
+    _git(mirror, "init", "-q")
+    (mirror / "obsolete.txt").write_text("keep me\n", encoding="utf-8")
+    _git(mirror, "add", "-A")
+    git_calls = []
+    monkeypatch.setattr(
+        harness_sync, "_git", lambda *args, **kwargs: git_calls.append(args)
+    )
+    monkeypatch.setattr(harness_sync, "validate_whitelist", lambda _: [])
+    monkeypatch.setattr(harness_sync.privacy_guard, "scan_repo", lambda _: ([], 0))
+    monkeypatch.setattr(harness_sync.secrets_gate, "main", lambda _: 0)
+    return core, mirror, git_calls
+
+
+@pytest.mark.parametrize(
+    "failed_repo, occurrence",
+    [("core", 1), ("core", 2), ("mirror", 1), ("mirror", 2)],
+)
+def test_cli_aborts_on_ls_files_failure(
+    failing_sync, monkeypatch, capsys, failed_repo, occurrence
+):
+    core, mirror, git_calls = failing_sync
+    failed_root = core if failed_repo == "core" else mirror
+    run = subprocess.run
+    calls = 0
+
+    def fail_ls_files(args, **kwargs):
+        nonlocal calls
+        if args == ["git", "-C", str(failed_root), "ls-files"]:
+            calls += 1
+            if calls == occurrence:
+                return subprocess.CompletedProcess(
+                    args, 128, "", "fatal: broken " + "x" * 2000
+                )
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(harness_sync.subprocess, "run", fail_ls_files)
+
+    code = harness_sync.main(
+        ["--core", str(core), "--mirror", str(mirror), "--commit", "publish", "--push"]
+    )
+
+    assert code == 1
+    assert git_calls == []
+    assert (mirror / "obsolete.txt").read_text(encoding="utf-8") == "keep me\n"
+    error = capsys.readouterr().err
+    assert "128" in error and "fatal: broken" in error
+    assert len(error) < 1500
+
+
+@pytest.mark.parametrize("occurrence", [1, 2])
+def test_cli_aborts_on_empty_plan_with_tracked_mirror(
+    failing_sync, monkeypatch, capsys, occurrence
+):
+    core, mirror, git_calls = failing_sync
+    build_plan = harness_sync.build_sync_plan
+    calls = 0
+
+    def empty_plan(root):
+        nonlocal calls
+        calls += 1
+        return [] if calls == occurrence else build_plan(root)
+
+    monkeypatch.setattr(harness_sync, "build_sync_plan", empty_plan)
+
+    code = harness_sync.main(
+        ["--core", str(core), "--mirror", str(mirror), "--commit", "publish", "--push"]
+    )
+
+    assert code != 0
+    assert git_calls == []
+    assert (mirror / "obsolete.txt").read_text(encoding="utf-8") == "keep me\n"
+    assert "empty" in capsys.readouterr().err

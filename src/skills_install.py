@@ -199,6 +199,15 @@ def main(argv: list[str] | None = None) -> None:
     except InvalidSkillError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        print(
+            "WinError 1314: para crear enlaces activa el Modo Desarrollador "
+            "de Windows o ejecuta PowerShell como Administrador.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from error
 
     if not plans:
         print("No skills found under 30_Skills/skills/.")

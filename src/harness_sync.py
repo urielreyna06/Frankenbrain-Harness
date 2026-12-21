@@ -9,7 +9,7 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import Sequence
 
-from src import privacy_guard
+from src import privacy_guard, secrets_gate
 from src.public_export import (
     PRIVATE_MEMORY,
     ExportItem,
@@ -22,6 +22,7 @@ _PORTABLE_FILES = (
     ".gitignore",
     "vault/.gitignore",
     "requirements.txt",
+    "bootstrap.ps1",
     ".env.example",
     ".env.skills.example",
     "assets/banner.svg",
@@ -31,6 +32,7 @@ _PORTABLE_FILES = (
 )
 _PORTABLE_DIRS = ("hooks/", "githooks/", ".codex-plugin/")
 _FORBIDDEN_FILES = {"config/delegate.toml", ".env", ".env.skills"}
+_GIT_STDERR_LIMIT = 1000
 
 
 def _tracked_files(root: Path) -> set[str]:
@@ -41,7 +43,10 @@ def _tracked_files(root: Path) -> set[str]:
         check=False,
     )
     if result.returncode != 0:
-        return set()
+        raise RuntimeError(
+            f"git ls-files failed in {root} (exit {result.returncode}): "
+            f"{result.stderr.strip()[:_GIT_STDERR_LIMIT]}"
+        )
     return {line for line in result.stdout.splitlines() if line}
 
 
@@ -85,9 +90,17 @@ def build_sync_plan(core_root: Path) -> list[ExportItem]:
     return sorted(items, key=lambda item: item.dest)
 
 
+def _validate_sync_plan(plan: Sequence[ExportItem], tracked: set[str]) -> None:
+    if not plan and tracked:
+        raise RuntimeError(
+            "empty core sync plan with tracked mirror files; refusing sync"
+        )
+
+
 def _summary(core_root: Path, mirror_root: Path) -> dict[str, int]:
     plan = build_sync_plan(core_root)
     tracked = _tracked_files(mirror_root) if (mirror_root / ".git").exists() else set()
+    _validate_sync_plan(plan, tracked)
     planned = {item.dest: item for item in plan}
     added = updated = 0
     for dest, item in planned.items():
@@ -117,6 +130,7 @@ def sync_to_mirror(
     plan = build_sync_plan(core_root)
     planned = {item.dest for item in plan}
     tracked = _tracked_files(mirror_root) if (mirror_root / ".git").exists() else set()
+    _validate_sync_plan(plan, tracked)
     for stale in sorted(tracked - planned):
         target = mirror_root / PurePosixPath(stale)
         if target.is_file() or target.is_symlink():
@@ -175,6 +189,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"Privacy scan failed with {len(findings)} finding(s) across {checked} file(s).",
                 file=sys.stderr,
             )
+            return 1
+        if secrets_gate.main(["--tracked", "--root", str(args.mirror)]) != 0:
             return 1
         _git(
             args.mirror,

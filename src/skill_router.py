@@ -1086,6 +1086,70 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def dormant_harvest_notices(
+    prompt: str,
+    vault_path: Path,
+    *,
+    files: Sequence[str] = (),
+    cwd: Path | None = None,
+) -> list[str]:
+    """Return non-blocking notices for dormant harvest IPs matching detected domains.
+
+    Reuses existing prompt tokens and file/cwd context tags intersected with
+    ``harvest_ip_ledger.TRIGGER_DOMAINS``; never raises or blocks routing.
+    """
+    try:
+        from src._vault import resolve_note
+        from src.harvest_ip_ledger import TRIGGER_DOMAINS, dormant_ips, load_ledger
+    except ImportError:  # pragma: no cover - direct-invocation fallback
+        from _vault import resolve_note  # type: ignore[no-redef]
+        from harvest_ip_ledger import (  # type: ignore[no-redef]
+            TRIGGER_DOMAINS,
+            dormant_ips,
+            load_ledger,
+        )
+
+    explicit_files = [f.strip() for f in files if f.strip()]
+    detected = infer_context_tags(explicit_files) | set(tokenize(prompt))
+    base_domains = [domain for domain in TRIGGER_DOMAINS if domain in detected]
+    if not base_domains and cwd is None:
+        return []
+
+    try:
+        ledger_path = resolve_note(
+            vault_path, "10_Specs/arquitectura/harvest-ip-ledger.json"
+        )
+    except (ValueError, OSError):
+        return []
+    if not ledger_path.is_file():
+        return []
+    try:
+        ips = load_ledger(ledger_path)
+    except (ValueError, OSError, json.JSONDecodeError):
+        return []
+
+    triggered_domains = {
+        domain for item in ips if item.trigger_when for domain in item.trigger_when
+    }
+    if not triggered_domains:
+        return []
+
+    if cwd is not None and (triggered_domains - detected):
+        detected |= infer_context_tags(_shallow_scan_cwd(cwd))
+
+    domains = [domain for domain in TRIGGER_DOMAINS if domain in detected]
+    if not domains:
+        return []
+
+    notices: list[str] = []
+    for domain in domains:
+        matches = dormant_ips(ips, domain)
+        if matches:
+            summary = "; ".join(f"{item.id} ({item.title})" for item in matches)
+            notices.append(f"Harvest IPs dormidos para {domain}: {summary}")
+    return notices
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
@@ -1132,6 +1196,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"  - {cand.name}: {cand.score:.4f} "
                 f"(lex={cand.lexical_score:.4f}, ctx={cand.context_boost:.4f}){veto_tag}"
             )
+        for notice in dormant_harvest_notices(
+            args.prompt, vault_path, files=files, cwd=cwd
+        ):
+            print(notice)
     return 0
 
 

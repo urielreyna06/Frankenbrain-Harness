@@ -1025,40 +1025,93 @@ def test_run_ci_gate_fails_closed(monkeypatch, result):
 
 def test_ci_gate_command_is_fast_with_timeout(monkeypatch):
     monkeypatch.undo()
-    seen = {}
+    calls = []
 
     def fake_run(command, **kw):
-        seen.update(command=command, **kw)
+        calls.append({"command": command, **kw})
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(lc.subprocess, "run", fake_run)
-    lc._run_ci_gate(Path("v"))
-    assert seen["command"][1:4] == ["-m", "src.local_ci", "--fast"]
-    assert seen["timeout"] == lc.CI_GATE_TIMEOUT_SECONDS
+    assert lc._run_ci_gate(Path("v")) is None
+    assert len(calls) == 3
+    assert calls[0]["command"][1:4] == ["-m", "src.local_ci", "--fast"]
+    assert calls[1]["command"][1:] == [
+        "-m",
+        "src.vault_graph",
+        "--vault",
+        "v",
+        "--no-telemetry",
+    ]
+    assert "--out" not in calls[1]["command"]
+    assert calls[2]["command"][1:] == ["-m", "src.status", "--vault", "v"]
+    assert all(c["timeout"] == lc.CI_GATE_TIMEOUT_SECONDS for c in calls)
+
+
+@pytest.mark.parametrize(
+    ("failing_module", "expected_label", "expected_calls"),
+    [
+        ("src.local_ci", "local_ci --fast", ["src.local_ci"]),
+        ("src.vault_graph", "vault_graph", ["src.local_ci", "src.vault_graph"]),
+        (
+            "src.status",
+            "status",
+            ["src.local_ci", "src.vault_graph", "src.status"],
+        ),
+    ],
+)
+def test_ci_gate_order_and_failure_labels(
+    monkeypatch, failing_module, expected_label, expected_calls
+):
+    monkeypatch.undo()
+    calls = []
+
+    def fake_run(command, **kw):
+        calls.append(command)
+        rc = 1 if command[2] == failing_module else 0
+        return subprocess.CompletedProcess(command, rc, "", "")
+
+    monkeypatch.setattr(lc.subprocess, "run", fake_run)
+    reason = lc._run_ci_gate(Path("v"))
+    assert [c[2] for c in calls] == expected_calls
+    for cmd in calls:
+        if cmd[2] == "src.vault_graph":
+            assert "--out" not in cmd
+            assert "--no-telemetry" in cmd
+    assert reason == f"{expected_label} exit 1"
 
 
 def test_ci_gate_argv_cwd_are_valid_for_local_ci_cli(monkeypatch, tmp_path):
     monkeypatch.undo()
     real_run = subprocess.run
-    seen = {}
+    calls = []
 
     def fake_run(command, **kw):
-        seen.update(command=command, **kw)
+        calls.append({"command": command, **kw})
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(lc.subprocess, "run", fake_run)
-    lc._run_ci_gate(tmp_path)
+    assert lc._run_ci_gate(tmp_path) is None
     repo = Path(lc.__file__).resolve().parent.parent
-    assert Path(seen["cwd"]) == repo
-    assert seen["command"][1:3] == ["-m", "src.local_ci"]
+    assert len(calls) == 3
+    for call in calls:
+        assert Path(call["cwd"]) == repo
+    local_ci_call, graph_call, status_call = calls
+    assert local_ci_call["command"][1:3] == ["-m", "src.local_ci"]
     helped = real_run(
         [sys.executable, "-m", "src.local_ci", "--help"],
-        cwd=seen["cwd"],
+        cwd=local_ci_call["cwd"],
         capture_output=True,
         text=True,
     )
     assert helped.returncode == 0 and "--vault" in helped.stdout
-    assert seen["command"][-2:] == ["--vault", str(tmp_path)]
+    assert local_ci_call["command"][-2:] == ["--vault", str(tmp_path)]
+    assert graph_call["command"][1:5] == [
+        "-m",
+        "src.vault_graph",
+        "--vault",
+        str(tmp_path),
+    ]
+    assert status_call["command"][1:5] == ["-m", "src.status", "--vault", str(tmp_path)]
 
 
 def test_promote_gate_gets_real_vault_not_store_override_dir(
@@ -1096,14 +1149,64 @@ def test_ci_gate_failure_summary_names_failed_checks_without_paths(monkeypatch):
     assert "Users" not in reason and len(reason) < 300
 
 
-def test_no_ci_gate_flag_skips_gate(monkeypatch, capsys):
+def test_cli_rejects_no_ci_gate_flag():
+    with pytest.raises(SystemExit) as exc:
+        lc.main(["--promote-drafts", "--no-ci-gate"])
+    assert exc.value.code == 2
+
+
+def test_promote_drafts_ci_gate_false_skips_gate(monkeypatch):
     def boom(vault):
         raise AssertionError("gate must not run")
 
     monkeypatch.setattr(lc, "_run_ci_gate", boom)
     _seed_entries(_draft("d1"))
-    assert lc.main(["--promote-drafts", "--no-ci-gate"]) == 0
-    assert json.loads(capsys.readouterr().out)["promoted"] == 1
+    summary = lc.promote_drafts(ci_gate=False)
+    assert summary is not None and summary["promoted"] == 1
+
+
+@pytest.mark.parametrize(
+    ("failing_module", "expected_label"),
+    [
+        ("src.vault_graph", "vault_graph"),
+        ("src.status", "status"),
+    ],
+)
+def test_ci_gate_failure_in_vault_graph_or_status_restores_store(
+    monkeypatch, tmp_path, capsys, failing_module, expected_label
+):
+    path = lc.lesson_store_path()
+    _seed_entries(_draft("d1"))
+    _promote_once(capsys)
+    before = path.read_bytes()
+    _seed_entries(*lc.read_inbox(), _draft("d2", cita="nunca borres el vault entero"))
+
+    state = lc.state_dir()
+    monkeypatch.undo()
+    monkeypatch.setenv("FBK_STATE_DIR", str(state))
+    monkeypatch.setenv("FBK_LESSON_STORE", str(path))
+    fake_vault = tmp_path / "vault"
+    fake_vault.mkdir()
+    monkeypatch.setattr(lc, "resolve_vault", lambda *a, **k: fake_vault)
+
+    seen_modules = []
+
+    def fake_run(command, **kw):
+        mod = command[2]
+        seen_modules.append(mod)
+        rc = 1 if mod == failing_module else 0
+        return subprocess.CompletedProcess(command, rc, "", "")
+
+    monkeypatch.setattr(lc.subprocess, "run", fake_run)
+    summary = _promote_once(capsys)
+    assert failing_module in seen_modules
+    assert summary["promoted"] == 0 and summary["ids"] == []
+    assert path.read_bytes() == before
+    by_id = {e["id"]: e for e in lc.read_inbox()}
+    assert by_id["d2"]["stage"] == "draft"
+    assert by_id["d2"]["promote_attempts"] == 1
+    assert expected_label in by_id["d2"]["promote_error"]
+    assert by_id["d1"]["stage"] == "rule_candidate"
 
 
 def test_unreadable_notice_marker_is_rewritten_after_one_repeat():

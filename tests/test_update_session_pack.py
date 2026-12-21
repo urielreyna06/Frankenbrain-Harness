@@ -198,6 +198,55 @@ class TestUpdateSessionPack:
         ]
         assert git("diff", "--cached", "--name-only") == "README.md"
 
+    def test_snapshot_reports_ignored_personal_pack(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture
+    ) -> None:
+        vault = self._vault(tmp_path)
+        root = tmp_path
+        (vault / ".gitignore").write_text(
+            "00_System/session-pack.md\n", encoding="utf-8"
+        )
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@localhost",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@localhost",
+        }
+        subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+        subprocess.run(["git", "add", "vault"], cwd=root, env=env, check=True)
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "initial"], cwd=root, env=env, check=True
+        )
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+        update_session_pack(
+            vault, "my-checkpoint", ["- x"], [], test_count=1, snapshot=True
+        )
+
+        assert (
+            "snapshot omitido: rutas ignoradas por .gitignore (notas personales locales)"
+            in capsys.readouterr().out
+        )
+        assert (
+            subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=root,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            == head
+        )
+
     def test_snapshot_skips_untracked_files_not_written_by_bridge(
         self, tmp_path: Path
     ) -> None:

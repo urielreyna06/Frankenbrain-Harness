@@ -7,6 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from src import security_check
 
 
@@ -176,6 +178,70 @@ def _init_repo_pair(tmp_path: Path) -> tuple[Path, Path]:
     _git(other, "config", "user.email", "test@example.com")
     _git(other, "config", "user.name", "Test")
     return local, other
+
+
+@pytest.mark.parametrize("layer", ["secrets", "sast", "deps-cve", "remote-dependabot"])
+@pytest.mark.parametrize("strict", [False, True])
+def test_safe_pull_cli_blocks_unavailable(tmp_path, monkeypatch, capsys, layer, strict):
+    calls = []
+
+    def git(repo, args):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(security_check, "_run_git", git)
+
+    def result(name):
+        status = "UNAVAILABLE" if name == layer else "PASS"
+        return security_check.CheckResult(name, status, "test result", [])
+
+    monkeypatch.setattr(
+        security_check,
+        "check_local_secrets",
+        lambda *a, **kw: result("secrets"),
+    )
+    monkeypatch.setattr(
+        security_check,
+        "check_local_sast",
+        lambda *a, **kw: result("sast"),
+    )
+    monkeypatch.setattr(
+        security_check, "check_dependency_cves", lambda *a, **kw: result("deps-cve")
+    )
+    monkeypatch.setattr(
+        security_check,
+        "check_remote_github_alerts",
+        lambda *a, **kw: [result("remote-dependabot")],
+    )
+    args = [
+        "--repo",
+        str(tmp_path),
+        "--safe-pull",
+        "--branch",
+        "main",
+        "--json",
+    ]
+    code = security_check.main(args + (["--strict-network"] if strict else []))
+    report = json.loads(capsys.readouterr().out)
+    assert code != 0
+    assert report["ok"] is False
+    assert report["merged"] is False
+    assert report["error"] == f"indeterminate: {layer}"
+    assert calls == [["fetch", "origin", "main"]]
+
+
+def test_security_check_offline_cli_does_not_block_unavailable(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        security_check,
+        "check_local_secrets",
+        lambda *a, **kw: security_check.CheckResult(
+            "secrets", "UNAVAILABLE", "error", []
+        ),
+    )
+    assert security_check.main(["--repo", str(tmp_path), "--offline", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
 
 
 def test_safe_pull_blocks_vulnerable_remote_commit_before_merge(tmp_path):

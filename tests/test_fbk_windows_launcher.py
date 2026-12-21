@@ -60,3 +60,13 @@ def test_delegate_and_work_launchers_mirror_bash_modules():
         assert "Set-Location" not in script
         lines = (CORE / f"bin/{name}.cmd").read_text(encoding="utf-8").splitlines()
         assert lines == [f'@pwsh -NoProfile -File "%~dp0{name}.ps1" %*']
+
+
+def test_windows_bootstrap_and_launcher_precedence():
+    for path in ("bin/fbk.ps1", "bootstrap.ps1"):
+        script = (CORE / path).read_text(encoding="utf-8")
+        assert (
+            script.index("$env:FRANKENBRAIN_PYTHON")
+            < script.index("$env:LOCALAPPDATA")
+            < script.index(r".venv\Scripts\python.exe")
+        )

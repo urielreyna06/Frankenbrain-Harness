@@ -994,3 +994,33 @@ def test_cli_timeout_flags_and_output_without_dest(
     assert code == 0
     assert seen == [expected_timeout]
     assert json.loads(capsys.readouterr().out)["output"] == "answer"
+
+
+def test_muse_deltas_require_success_and_prefer_final_text():
+    from src.delegate_dispatch import _extract_muse_text
+
+    stream = (
+        '{"payload_type":"run.output.delta","payload":{"delta":"ho"}}\n'
+        '{"payload_type":"run.output.delta","payload":{"delta":"la"}}\n'
+    )
+    done = (
+        '{"payload_type":"run.terminal.completed","payload":{"terminal":"completed"}}'
+    )
+    assert _extract_muse_text(stream) is None
+    assert _extract_muse_text(stream + done) == "hola"
+    assert (
+        _extract_muse_text(stream + done.replace("}}", ',"text":"final"}}')) == "final"
+    )
+    assert _extract_muse_text(stream + done.replace("completed", "failed")) is None
+    assert _extract_muse_text(stream.replace('"ho"', "null") + done) is None
+
+
+def test_muse_native_windows_text_chunks():
+    from src.delegate_dispatch import _extract_muse_text
+
+    chunk = '{"payload_type":"run.output.delta","payload":{"text":"hola"}}\n'
+    done = (
+        '{"payload_type":"run.terminal.completed","payload":{"terminal":"completed"}}'
+    )
+    assert _extract_muse_text(chunk + done) == "hola"
+    assert _extract_muse_text(chunk + done.replace("}}", ',"text":"hola"}}')) == "hola"

@@ -39,3 +39,4 @@ docs/healthchecks/upstreams/
 
 # Config local de delegacion con rutas por maquina (solo .example se versiona)
 config/delegate.toml
+/.auto_c1_pytest/

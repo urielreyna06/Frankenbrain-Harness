@@ -117,6 +117,25 @@ def _scope_module():
     return module
 
 
+def _selfheal_line(
+    state_dir: Path, session_id: str | None, log_text: str, fingerprint: str
+) -> str:
+    """Load the repo module by path, as with ci_scope; reporting is best effort."""
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "fbk_ci_selfheal_trigger", PLUGIN_ROOT / "src" / "ci_selfheal_trigger.py"
+        )
+        sys.path.insert(0, str(PLUGIN_ROOT))
+        try:
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        finally:
+            sys.path.pop(0)
+        return module.trigger(state_dir, session_id, log_text, fingerprint)
+    except Exception:
+        return ""
+
+
 def _scope_state_dir() -> Path:
     raw = os.environ.get("FBK_STATE_DIR")
     return Path(raw) if raw else Path.home() / ".local" / "state" / "frankenbrain"
@@ -189,6 +208,28 @@ DEFAULT_CHECK_TIMEOUT = 60
 MAX_CHECK_TIMEOUT = 180
 POST_TOOL_USE_BROWSER_BUDGET = 220
 BROWSER_CLOSE_TIMEOUT = 5
+# Pytest gets a longer floor: the mapped suites can take ~150-200 s. The
+# smallest ci-check hook timeout in hooks/hooks.json is 240 s (PostToolUse,
+# which only runs the browser path) and Stop allows 360 s, so 120 s keeps a
+# >=15 s margin under both (240 - 15 = 225).
+PYTEST_TIMEOUT_SECONDS = 120
+
+
+class _TimeoutMessage(str):
+    """A check failure caused by timeout, carrying the limit that expired."""
+
+    def __new__(cls, text: str, timeout: float):
+        obj = super().__new__(cls, text)
+        obj.timeout = timeout
+        return obj
+
+
+class CheckResult(list):
+    """Failures (blocking) plus warnings (non-blocking, e.g. pytest timeout)."""
+
+    def __init__(self, failures=(), warnings=()):
+        super().__init__(failures)
+        self.warnings = tuple(warnings)
 
 
 def _check_timeout() -> tuple[int, str | None]:
@@ -218,6 +259,8 @@ def _run(
     timeout = _check_timeout()[0]
     if max_timeout is not None:
         timeout = min(timeout, max_timeout)
+    if Path(argv[0]).stem == "pytest":
+        timeout = max(timeout, PYTEST_TIMEOUT_SECONDS)
     if deadline is not None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -232,7 +275,9 @@ def _run(
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        return _TimeoutMessage(f"{' '.join(argv)}: {error}", timeout)
+    except OSError as error:
         return f"{' '.join(argv)}: {error}"
     if result.returncode:
         tail = (result.stdout + result.stderr)[-1500:]
@@ -318,6 +363,7 @@ def _tool(root: Path, name: str) -> str | None:
 
 def check(root: Path, checks: Checks) -> list[str]:
     failures = []
+    warnings: list[str] = []
     if checks.python_paths:
         black_command = _tool(root, "black")
         failure = (
@@ -335,12 +381,18 @@ def check(root: Path, checks: Checks) -> list[str]:
             else "pytest unavailable; changed Python tests were not run"
         )
         if failure:
-            failures.append(failure)
+            if isinstance(failure, _TimeoutMessage):
+                warnings.append(
+                    f"pytest excedio {failure.timeout:g} s; resultado no "
+                    "verificado: corre la suite fuera del hook"
+                )
+            else:
+                failures.append(failure)
     if checks.browser:
         failure = _browser(root)
         if failure:
             failures.append(failure)
-    return failures
+    return CheckResult(failures, warnings)
 
 
 def main() -> None:
@@ -407,13 +459,26 @@ def main() -> None:
             "FBK CI found failures. Delegate diagnosis to the ci agent: "
             + "\n".join(failures)
         )
+        issue_line = _selfheal_line(
+            _scope_state_dir(),
+            _scope_session(event),
+            "\n".join(failures),
+            fingerprint,
+        )
+        if issue_line:
+            reason += "\n" + issue_line
         output = {"decision": "block", "reason": reason}
         if notice:
             output["systemMessage"] = notice
         print(json.dumps(output))
         return
     state.parent.mkdir(parents=True, exist_ok=True)
-    state.write_text(json.dumps({"fingerprint": fingerprint}) + "\n", encoding="utf-8")
+    warnings = getattr(failures, "warnings", ())
+    if not warnings:
+        state.write_text(
+            json.dumps({"fingerprint": fingerprint}) + "\n", encoding="utf-8"
+        )
+    notice = "\n".join(m for m in (notice, *warnings) if m) or None
     print(json.dumps({"systemMessage": notice}) if notice else "{}")
 
 

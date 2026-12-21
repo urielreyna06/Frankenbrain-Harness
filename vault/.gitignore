@@ -1,6 +1,8 @@
 .obsidian/
 .claude/
 .claudian/
+.copilot/
+.opencode/
 Claude_Sessions/
 __pycache__/
 *.pyc

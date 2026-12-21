@@ -30,14 +30,13 @@ Set-Location C:\dev\frankenbrain
 
 ### Windows (native PowerShell 7)
 
-Keep the virtual environment outside the checkout at `%LOCALAPPDATA%\frankenbrain\venv`:
+Run the Windows bootstrap from the checkout. It uses `FRANKENBRAIN_PYTHON` when set, then the existing local app data environment, then the checkout's `.venv`. On a fresh machine it creates `%LOCALAPPDATA%\frankenbrain\venv` and installs the requirements. Use `-CheckOnly` to check an existing environment without installing packages.
 
 ```powershell
-py -3.12 -m venv "$env:LOCALAPPDATA\frankenbrain\venv"
-& "$env:LOCALAPPDATA\frankenbrain\venv\Scripts\python.exe" -m pip install -r .\requirements.txt
+pwsh -File .\bootstrap.ps1
 ```
 
-Set user environment variables so `bin\fbk.ps1` / `bin\fbk.cmd` and hooks resolve the native Python interpreter and CLI wrappers, then open a new terminal:
+For the default local app data installation, set the following user variables for hooks and CLI wrappers, then open a new terminal. If you used another interpreter, substitute its path.
 
 ```powershell
 [Environment]::SetEnvironmentVariable('FRANKENBRAIN_PYTHON', "$env:LOCALAPPDATA\frankenbrain\venv\Scripts\python.exe", 'User')

@@ -668,7 +668,7 @@ def safe_pull(
     strict_network: bool = False,
     github_repo: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    """Fetch remote commits, scan ``FETCH_HEAD``, and merge only if security check passes."""
+    """Fetch and scan ``FETCH_HEAD``; FAIL or UNAVAILABLE always blocks merging."""
     if not branch:
         head = _run_git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
         if head.returncode != 0 or not head.stdout.strip():
@@ -692,13 +692,17 @@ def safe_pull(
     report = run_security_checks(
         repo,
         offline=offline,
-        strict_network=strict_network,
+        strict_network=True,
         ref="FETCH_HEAD",
         github_repo=github_repo,
     )
     report["mode"] = "safe-pull"
     report["remote"] = remote
     report["branch"] = branch
+
+    unavailable = [c["name"] for c in report["checks"] if c["status"] == "UNAVAILABLE"]
+    if unavailable:
+        report["error"] = f"indeterminate: {', '.join(unavailable)}"
 
     if not report["ok"]:
         report["merged"] = False
@@ -775,7 +779,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--strict-network",
         action="store_true",
-        help="Treat UNAVAILABLE remote/CVE checks as failures.",
+        help="Treat UNAVAILABLE checks as failures (always enforced for --safe-pull).",
     )
     parser.add_argument(
         "--safe-pull",

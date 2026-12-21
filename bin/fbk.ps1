@@ -7,6 +7,8 @@ $core = if ($env:FRANKENBRAIN_CORE) {
 }
 $pythonBin = if ($env:FRANKENBRAIN_PYTHON) {
     $env:FRANKENBRAIN_PYTHON
+} elseif ($env:LOCALAPPDATA -and (Test-Path -LiteralPath "$env:LOCALAPPDATA\frankenbrain\venv\Scripts\python.exe" -PathType Leaf)) {
+    "$env:LOCALAPPDATA\frankenbrain\venv\Scripts\python.exe"
 } else {
     Join-Path $core '.venv\Scripts\python.exe'
 }
@@ -28,7 +30,7 @@ Examples:
 
 Environment overrides:
   FRANKENBRAIN_CORE    core repository path
-  FRANKENBRAIN_PYTHON  Python interpreter (default: <core>\.venv\Scripts\python.exe)
+  FRANKENBRAIN_PYTHON  Override local app data venv, then <core>\.venv
 "@
 }
 

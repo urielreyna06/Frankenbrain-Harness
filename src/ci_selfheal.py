@@ -1,12 +1,16 @@
 """Deterministic GitHub issue reporting for a failed local CI run."""
 
 import argparse
+import errno
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -16,11 +20,22 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 LOG_LIMIT = 60 * 1024
 LABEL = "ci-selfheal"
 TIMEOUT = 30
+LOCK_WAIT = 60.0
+LOCK_POLL = 0.05
+CONTENTION_ERRNOS = {
+    errno.EACCES,
+    errno.EAGAIN,
+    getattr(errno, "EWOULDBLOCK", errno.EAGAIN),
+    errno.EDEADLK,
+}
 PATH_PATTERN = re.compile(
     r"(?:FAILED\s+([^\s]+?\.py(?:::[^\s]+)?)|"
     r"would reformat\s+([^\s]+)|"
     r'File\s+"([^"]+)"|'
-    r'"path"\s*:\s*"([^"]+)")'
+    r'"path"\s*:\s*"([^"]+)"|'
+    r"^[ \t]*(?:[\w-]+[ \t]+FAIL[ \t]+)?"
+    r"((?![\\/])[\w.\-/\\]+?\.py)(?=:\d))",
+    re.MULTILINE,
 )
 
 
@@ -174,6 +189,70 @@ def find_issue(repo: str, key: str, run) -> dict | None:
     )
 
 
+def lock_dir() -> Path:
+    base = os.environ.get("FBK_STATE_DIR")
+    root = Path(base) if base else Path.home() / ".local" / "state" / "frankenbrain"
+    return root / "ci-locks"
+
+
+def _try_lock(handle) -> bool:
+    """Take a non-blocking exclusive lock; False only on contention."""
+    try:
+        handle.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError as exc:
+        if exc.errno in CONTENTION_ERRNOS:
+            return False
+        raise CommandError("could not take the report lock") from exc
+
+
+def _unlock(handle) -> None:
+    try:
+        handle.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass  # closing the handle releases the lock anyway
+
+
+@contextmanager
+def report_lock(repo: str, key: str):
+    """Serialize reports for one repo+key across threads and processes."""
+    name = hashlib.sha256(f"{repo.lower()}\n{key}".encode("utf-8")).hexdigest()[:32]
+    try:
+        directory = lock_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        handle = open(directory / f"{name}.lock", "a+b")
+    except OSError as exc:
+        raise CommandError("could not open the report lock") from exc
+    try:
+        deadline = time.monotonic() + LOCK_WAIT
+        while not _try_lock(handle):
+            if time.monotonic() >= deadline:
+                raise CommandError("another ci-selfheal report holds the lock")
+            time.sleep(LOCK_POLL)
+        try:
+            yield
+        finally:
+            _unlock(handle)
+    finally:
+        handle.close()
+
+
 def body_file(body: str) -> Path:
     path = None
     try:
@@ -273,51 +352,52 @@ def report(args, run) -> dict:
             output["warning"] = "; ".join(warnings)
         return output
     execute(label_cmd, run)
-    existing = find_issue(repo, key, run)
     content_path = None
-    try:
-        content_path = body_file(body)
-        if existing:
-            execute(
-                [
-                    "gh",
-                    "issue",
-                    "comment",
-                    str(existing["number"]),
-                    "--repo",
-                    repo,
-                    "--body-file",
-                    str(content_path),
-                ],
-                run,
-            )
-            number, url, created = existing["number"], existing["url"], False
-        else:
-            url = execute(
-                [
-                    "gh",
-                    "issue",
-                    "create",
-                    "--repo",
-                    repo,
-                    "--label",
-                    LABEL,
-                    "--title",
-                    title,
-                    "--body-file",
-                    str(content_path),
-                ],
-                run,
-            )
-            created = True
-            try:
-                number = int(url.rstrip("/").rsplit("/", 1)[-1])
-            except ValueError:
-                number = None
-                warnings.append("issue created but number could not be parsed")
-    finally:
-        if content_path is not None:
-            content_path.unlink(missing_ok=True)
+    with report_lock(repo, key):
+        existing = find_issue(repo, key, run)
+        try:
+            content_path = body_file(body)
+            if existing:
+                execute(
+                    [
+                        "gh",
+                        "issue",
+                        "comment",
+                        str(existing["number"]),
+                        "--repo",
+                        repo,
+                        "--body-file",
+                        str(content_path),
+                    ],
+                    run,
+                )
+                number, url, created = existing["number"], existing["url"], False
+            else:
+                url = execute(
+                    [
+                        "gh",
+                        "issue",
+                        "create",
+                        "--repo",
+                        repo,
+                        "--label",
+                        LABEL,
+                        "--title",
+                        title,
+                        "--body-file",
+                        str(content_path),
+                    ],
+                    run,
+                )
+                created = True
+                try:
+                    number = int(url.rstrip("/").rsplit("/", 1)[-1])
+                except ValueError:
+                    number = None
+                    warnings.append("issue created but number could not be parsed")
+        finally:
+            if content_path is not None:
+                content_path.unlink(missing_ok=True)
     output = {
         "issue": number,
         "url": url,

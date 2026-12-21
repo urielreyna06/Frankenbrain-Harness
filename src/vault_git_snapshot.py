@@ -26,6 +26,7 @@ class SnapshotResult:
     files_changed: int
     is_new_repo: bool
     timestamp: str
+    ignored_paths: int = 0
 
 
 _GITIGNORE_DEFAULT = """\
@@ -38,6 +39,20 @@ __pycache__/
 *.pyc
 .DS_Store
 """
+
+
+# Plugin/tool state kept out of the first commit of a new repo. Only the
+# initial ``git add -A`` excludes them; existing repos keep their behaviour.
+_INITIAL_EXCLUDED_DIRS = (
+    ".obsidian",
+    ".copilot",
+    ".opencode",
+    ".claude",
+    ".claudian",
+    ".smart-env",
+    "Claude_Sessions",
+    ".frankenbrain",
+)
 
 
 _GIT_AUTHOR = {
@@ -75,17 +90,36 @@ def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _is_ignored(repo_root: Path, rel: str) -> bool:
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", "--", rel],
+        cwd=repo_root,
+        capture_output=True,
+        env={**os.environ, **_GIT_AUTHOR},
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(
+            result.returncode, result.args, stderr=result.stderr
+        )
+    return result.returncode == 0
+
+
 def snapshot_vault(
     vault_root: Path,
     message: str | None = None,
     only_paths: list[Path] | None = None,
+    include_untracked: bool = False,
 ) -> SnapshotResult:
     """Commit the vault.
 
-    With ``only_paths=None`` every change is staged, untracked files included.
-    With ``only_paths`` (D059) only already-tracked changes plus those explicit
-    paths are staged, so untracked files the caller did not write (Obsidian
-    plugin files, scratch) stay out of the commit.
+    With ``only_paths=None`` only already-tracked changes are staged
+    (``git add -u``), plus a ``.gitignore`` this call created itself. New
+    untracked files stay out unless ``include_untracked`` is True (the old
+    ``git add -A`` behaviour) or the repo is new, where nothing is tracked
+    yet. With ``only_paths`` (D059) only those explicit paths, plus a
+    ``.gitignore`` this call created itself, are staged; tracked changes
+    the caller did not name stay out too (D040-C).
     """
     if not vault_root.exists():
         raise FileNotFoundError(f"vault_root not found: {vault_root}")
@@ -112,26 +146,47 @@ def snapshot_vault(
     scope = ("--", pathspec)
 
     if only_paths is None:
-        _run_git("add", "-A", *scope, cwd=repo_root)
+        if is_new:
+            _run_git("add", "-A", *scope, cwd=repo_root)
+            prefix = "" if pathspec == "." else f"{pathspec}/"
+            for name in _INITIAL_EXCLUDED_DIRS:
+                if (vault_root / name).exists():
+                    _run_git(
+                        "rm",
+                        "--cached",
+                        "-r",
+                        "--quiet",
+                        "--ignore-unmatch",
+                        "--",
+                        f"{prefix}{name}",
+                        cwd=repo_root,
+                    )
+        elif include_untracked:
+            _run_git("add", "-A", *scope, cwd=repo_root)
+        else:
+            _run_git("add", "-u", *scope, cwd=repo_root)
+            if created_gitignore:
+                _run_git(
+                    "add",
+                    "--",
+                    os.path.relpath(
+                        (vault_root / ".gitignore").resolve(), repo_root.resolve()
+                    ),
+                    cwd=repo_root,
+                )
         commit_scope = scope
     else:
         commit_targets: list[str] = []
-        if not is_new:  # a fresh repo tracks nothing; `add -u` errors on it
-            tracked_dirty = _run_git(
-                "diff", "--name-only", *scope, cwd=repo_root
-            ).stdout.splitlines()
-            for rel in tracked_dirty:
-                rel = rel.strip()
-                if rel:
-                    commit_targets.append(rel)
-            if commit_targets:
-                _run_git("add", "--", *commit_targets, cwd=repo_root)
+        ignored_paths = 0
         explicit = [Path(p).resolve() for p in only_paths]
         if created_gitignore:
             explicit.append((vault_root / ".gitignore").resolve())
         for path in explicit:
             if path.exists():
                 rel = os.path.relpath(path, repo_root.resolve())
+                if _is_ignored(repo_root, rel):
+                    ignored_paths += 1
+                    continue
                 _run_git("add", "--", rel, cwd=repo_root)
                 if rel not in commit_targets:
                     commit_targets.append(rel)
@@ -146,6 +201,7 @@ def snapshot_vault(
                 files_changed=0,
                 is_new_repo=is_new,
                 timestamp=_now_iso(),
+                ignored_paths=ignored_paths,
             )
         commit_scope = ("--", *commit_targets)
 
@@ -161,6 +217,7 @@ def snapshot_vault(
             files_changed=0,
             is_new_repo=is_new,
             timestamp=_now_iso(),
+            ignored_paths=ignored_paths if only_paths is not None else 0,
         )
 
     diff_out = _run_git("diff", "--name-only", "--cached", *commit_scope, cwd=repo_root)
@@ -180,6 +237,7 @@ def snapshot_vault(
         files_changed=files,
         is_new_repo=is_new,
         timestamp=_now_iso(),
+        ignored_paths=ignored_paths if only_paths is not None else 0,
     )
 
 
@@ -197,6 +255,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Vault root. Default: VAULT_ROOT, then the workspace descriptor.",
+    )
+    parser.add_argument(
+        "--include-untracked",
+        action="store_true",
+        help="Also commit new untracked files (old git add -A behaviour). "
+        "Default: only already-tracked changes are committed.",
     )
     return parser
 
@@ -216,7 +280,11 @@ def main(argv: list[str] | None = None) -> None:
     """
     args = _build_parser().parse_args(argv)
     try:
-        result = snapshot_vault(resolve_vault_arg(args.vault), args.message)
+        result = snapshot_vault(
+            resolve_vault_arg(args.vault),
+            args.message,
+            include_untracked=args.include_untracked,
+        )
     except (FileNotFoundError, VaultSnapshotError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1)

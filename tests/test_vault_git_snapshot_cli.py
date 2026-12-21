@@ -70,6 +70,65 @@ class TestCliActuallyCommits:
         assert "a distinctive message" in log
 
 
+class TestCliDoesNotSweepUntracked:
+    def test_without_flag_leaves_new_plugin_file_untracked(
+        self, tmp_path: Path
+    ) -> None:
+        vault = _vault(tmp_path)
+        main(["--vault", str(vault), "--message", "first"])
+        (vault / "00_System" / "n.md").write_text("y\n", encoding="utf-8")
+        plugin = vault / ".copilot" / "x.json"
+        plugin.parent.mkdir()
+        plugin.write_text("{}\n", encoding="utf-8")
+
+        main(["--vault", str(vault), "--message", "second"])
+
+        committed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(vault),
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "HEAD",
+            ],
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert ".copilot/x.json" not in committed
+        assert "00_System/n.md" in committed
+        assert "?? .copilot/" in _porcelain(vault)
+
+    def test_include_untracked_flag_commits_new_plugin_file(
+        self, tmp_path: Path
+    ) -> None:
+        vault = _vault(tmp_path)
+        main(["--vault", str(vault), "--message", "first"])
+        plugin = vault / ".copilot" / "x.json"
+        plugin.parent.mkdir()
+        plugin.write_text("{}\n", encoding="utf-8")
+
+        main(["--vault", str(vault), "--message", "second", "--include-untracked"])
+
+        committed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(vault),
+                "diff-tree",
+                "--no-commit-id",
+                "--name-only",
+                "-r",
+                "HEAD",
+            ],
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert ".copilot/x.json" in committed
+
+
 class TestNothingToCommit:
     def test_second_run_is_not_an_error(self, tmp_path: Path, capsys) -> None:
         vault = _vault(tmp_path)
