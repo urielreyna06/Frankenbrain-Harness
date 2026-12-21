@@ -1024,3 +1024,73 @@ def test_muse_native_windows_text_chunks():
     )
     assert _extract_muse_text(chunk + done) == "hola"
     assert _extract_muse_text(chunk + done.replace("}}", ',"text":"hola"}}')) == "hola"
+
+
+def test_dispatch_writes_live_and_final_delegate_state(tmp_path):
+    import subprocess
+    from src import delegate_dispatch as dd
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state_file = repo / ".frankenbrain" / "delegate-state" / "d110-council-r2.json"
+    observed = {}
+
+    def run(command, **kwargs):
+        assert state_file.is_file()
+        observed.update(json.loads(state_file.read_text(encoding="utf-8")))
+        return subprocess.CompletedProcess(command, 0, "final answer", "")
+
+    task = dd.DelegationTask(
+        task_id="d110-council-r2",
+        prompt="SECRET_PROMPT_DO_NOT_LEAK",
+        repo=str(repo),
+        cwd=str(repo),
+        agent="codex",
+        route="codex:gpt-5.4:high",
+    )
+    res = dd.dispatch(
+        task,
+        allowlist=[str(repo)],
+        run=run,
+        budget=dd.Budget(limit=1000),
+        log_path=tmp_path / "log.jsonl",
+    )
+    assert res.status == "ok"
+    assert observed["status"] == "running"
+    assert observed["provider"] == "codex"
+    assert observed["model"] == "gpt-5.4"
+    assert "SECRET_PROMPT_DO_NOT_LEAK" not in json.dumps(observed)
+    final = json.loads(state_file.read_text(encoding="utf-8"))
+    assert final["status"] == "done"
+    assert final["reason"] == "ok"
+
+
+def test_dispatch_marks_failed_delegate_state(tmp_path):
+    from src import delegate_dispatch as dd
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state_file = repo / ".frankenbrain" / "delegate-state" / "fail-task.json"
+
+    def run(command, **kwargs):
+        raise OSError("boom")
+
+    task = dd.DelegationTask(
+        task_id="fail-task",
+        prompt="hello",
+        repo=str(repo),
+        cwd=str(repo),
+        agent="muse",
+        route="muse:claude-sonnet:medium",
+    )
+    res = dd.dispatch(
+        task,
+        allowlist=[str(repo)],
+        run=run,
+        budget=dd.Budget(limit=1000),
+        log_path=tmp_path / "log.jsonl",
+    )
+    assert res.status == "failed"
+    final = json.loads(state_file.read_text(encoding="utf-8"))
+    assert final["status"] == "failed"
+    assert final["reason"] == "spawn_error"

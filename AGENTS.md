@@ -26,6 +26,25 @@ memory, Python `src/` is the deterministic bridge/execution layer, the AI
 tool is the reasoning/editing layer, and Git is the audit trail and rollback
 safety. Didactic overview + CLI cheat sheet: `docs/GUIDE.md`.
 
+## Operating mode: unattended by default
+
+The goal is an FBK that runs **unattended**: the orchestrator plans,
+delegates to multi-provider agents, consumes the skills, harvest, learnings
+and plugins it is given, verifies, integrates and resumes work without the
+operator watching. The operator sets direction and does not approve each
+step (vault `decision-log` 2026-12-08 Option 1 and 2026-12-21 D110).
+
+- **Dilemmas go to a council, not to the operator.** When two or more
+  credible options remain after inspection, convene the `council` skill with
+  voices from providers other than the author (order from `fbk quota
+  --width`), record the result in vault `decision-log`, and resume.
+- **Never retire or pause automation, harvest or an unattended lane for being
+  unattended.** If something blocks autonomy (e.g. an agent launched with
+  bypass permissions), the work item is to make it run unattended and safe.
+- **Hard stops stay mechanical.** Destructive, secret-bearing or out-of-root
+  actions are denied and logged (D058, D092); a council can only choose among
+  alternatives the hard stop allows, never authorize what it denies.
+
 ## Python conventions
 
 - `src/` layout, tests in `tests/`, formatted with `black`.
@@ -88,8 +107,9 @@ and content is scanned by `secrets_gate`). Full contract: vault
 
 ## Non-negotiable principles
 
-1. **Think before coding** — state assumptions; ask when uncertain; never
-   silently choose between interpretations.
+1. **Think before coding** — state assumptions; never silently choose between
+   interpretations: resolve what the code and docs can answer, and settle a
+   remaining dilemma through a recorded council (see "Operating mode").
 2. **Simplicity first** — the minimum code that solves the task; no speculative
    abstractions.
 3. **Surgical changes** — touch only what the task needs; every changed line
@@ -130,7 +150,8 @@ At the end of each task, apply the operator's final-report decision in vault
 - Never modify files outside the repo root or the vault root. Exceptions: (1) orchestration-lane delegates may work where the task needs (Orca worktrees, a small cwd for OpenCode), with a hard stop before any destructive, edge or major action (vault `decision-log`, 2026-10-26); (2) governed upstream updates (`upstream_apply`, spec 015 / D046 Escalón 3+) touching plugin/tool state under explicit approval or D058+rollback gates (`decision-log`, 2026-12-08).
 - Never modify `.venv/` or any installed package directory.
 - Never run without explicit approval: `rm -rf`, `git reset --hard`,
-  `git clean -fd`, or mass renames.
+  `git clean -fd`, or mass renames. In unattended runs they are denied and
+  logged mechanically (D058, D092); continue through a safe alternative.
 - Before delegating work to any agent or subagent (Orca orchestration or
   otherwise), check its usage limits and availability first; if the target
   agent has no available quota or hits a usage-limit restriction, do not
@@ -160,12 +181,16 @@ At the end of each task, apply the operator's final-report decision in vault
 
 ## Acceptance habits
 
-- Interactive (Rung 1) sessions: show plan before editing, explain files to
-  edit, explain verification commands, commit immediately after green tests,
-  ask if ambiguous, and stop after two failed approaches.
-- Bounded unattended (Rung 2) lanes: enforce D058 + D092 mechanical
-  guardrails, worktree isolation, `local_ci --fast`, and independent advisor
-  gate (`fail_open=false`) per `decision-log` 2026-12-08.
+- Interactive (Rung 1) sessions: announce the plan in one line and execute
+  without waiting for confirmation, commit immediately after green tests,
+  settle ambiguity through a council, and after two failed approaches record
+  the evidence and let a council pick a bounded alternative.
+- Bounded unattended (Rung 2) lanes are the target operating mode: enforce
+  D058 + D092 mechanical guardrails, worktree isolation, `local_ci --fast`,
+  and independent advisor gate (`fail_open=false`) per `decision-log`
+  2026-12-08; the unattended LLM lane is designed to run through Task
+  Scheduler + `fbk-delegate` (workspace-write sandbox, no bypass) per
+  D057/D110; implementation pending in D111.
 
 ## Adaptadores por harness
 
@@ -201,11 +226,11 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   (SessionEnd/PreCompact in `hooks/hooks.json`, Stop in `hooks/codex-hooks.json`)
   fills the inbox `~/.local/state/frankenbrain/learning-inbox.jsonl`;
   `hooks/session-start` warns of pending items. Default local model `qwen3:4b`
-  (`FBK_LEARNING_MODEL`). Review with the operator
+  (`FBK_LEARNING_MODEL`). Inbox review is part of the learning flow
   (`python -m src.learning_capture --list`, `--mark`). A quote seen again in a
   different session is counted (`repeats`, `seen_sessions`); at 2 sessions the
-  entry becomes a `draft` (`--drafts`). `--promote-drafts` (operator-run; no hook
-  calls it) promotes drafts to lesson-memory `rule_candidate`, never `core_rule`:
+  entry becomes a `draft` (`--drafts`). `--promote-drafts` (run nightly by the
+  `FBK learning-collect` task since D004, `da35947`) promotes drafts to lesson-memory `rule_candidate`, never `core_rule`:
   deterministic gates, then `python -m src.local_ci --fast`, `vault_graph`, and
   `fbk status` after writing the store; on failure the store is restored and the
   draft stays (3 attempts max).
@@ -219,6 +244,12 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   observability of the harness. On Windows the user task `FBK esbk-roadmap`
   (`bin/esbk-roadmap-ensure.ps1`, at logon + daily 08:00) keeps it serving at
   `http://127.0.0.1:8765/`; do not start a second server by hand.
+- **Scheduled tasks (Windows)** — the six `FBK *` Task Scheduler actions run
+  `wscript.exe //B //NoLogo bin\fbk-hidden.vbs [--delay N] powershell.exe ...`
+  (hidden window, exit code preserved; `powershell -WindowStyle Hidden` still
+  flashes a console). Delays of 0/60/120/180/240/300 s stagger catch-up runs
+  after resume from sleep. Task scripts start in System32, so each must
+  `Set-Location` to the repo root (`bin/fbk-harness-sync-auto.ps1`).
 - **`fbk quota`** (`src/quota_status.py`) — check it before delegating. Muse
   "SIN DATOS" is not a block; Antigravity is a local estimate only.
   `fbk quota --width` gives the parallel width `min(resources, quota)`; never
@@ -231,6 +262,13 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   per-repo summary: `python -m src.harvest_ip_ledger`). Triage:
   `vault/10_Specs/arquitectura/2026-12-03-harvest-ip-triage.md`. A status
   ("implemented") needs evidence in the ledger row (rule 5).
+  Pending IPs may carry an optional `trigger_when` list (closed domains:
+  frontend, auth, pdf, db, browser, ci, api).
+  `python -m src.harvest_ip_ledger --trigger <domain>` lists dormant IPs;
+  `skill_router` prints a non-blocking notice when a prompt touches that domain.
+  Every adoptable IP closes as Adapt, Deferred (pending + `trigger_when`) or
+  Skip (rejected + reason): vault
+  `10_Specs/arquitectura/2026-09-13-t12-update-policy.md`, rules 8–9.
 - **Orchestration policy** — handoff note + advisor gate + width and
   `worker_done` check (§5): vault `00_System/politica-orquestacion.md` (see
   Safety and scope). Before integrating a worker run

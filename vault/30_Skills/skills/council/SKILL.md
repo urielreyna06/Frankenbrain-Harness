@@ -13,11 +13,17 @@ dependencies:
 ---
 # Council
 
-Convene four advisors for ambiguous decisions:
-- the in-context Claude voice
-- a Skeptic subagent
-- a Pragmatist subagent
-- a Critic subagent
+Convene three external advisors for ambiguous decisions, from providers
+other than the orchestrator, chosen by `fbk quota --width` order:
+- a Skeptic voice
+- a Pragmatist voice
+- a Critic voice
+
+Unattended mode (directive 2026-12-21, D110): never ask the operator. The
+council decides, the decision is logged in [[decision-log]] with
+`Status: Accepted (council)`, and the workflow resumes. Mechanical hard
+stops are never overridable by a council; a council only selects among
+alternatives the hard stop allows.
 
 For **decision-making under ambiguity** — not code review, implementation planning, or architecture design.
 
@@ -50,118 +56,55 @@ Examples:
 
 | Voice | Lens |
 | --- | --- |
-| Architect | correctness, maintainability, long-term implications |
 | Skeptic | premise challenge, simplification, assumption breaking |
 | Pragmatist | shipping speed, user impact, operational reality |
 | Critic | edge cases, downside risk, failure modes |
 
-The three external voices should be launched as fresh subagents with **only the question and relevant context**, not the full ongoing conversation. That is the anti-anchoring mechanism.
+Each voice gets **only the frozen brief** plus its role line, never the conversation or the author's position. That is the anti-anchoring mechanism.
 
 ## Workflow
 
 ### 1. Extract the real question
 
-Reduce the decision to one explicit prompt:
-- what are we deciding?
-- what constraints matter?
-- what counts as success?
+Reduce the decision to one explicit prompt: what are we deciding, which 2-4 options, which constraints, what counts as success.
 
 ### 2. Gather only the necessary context
 
-If the decision is codebase-specific:
-- collect the relevant files, snippets, issue text, or metrics
-- keep it compact
+Codebase-specific decisions get compact file:line evidence; strategic ones skip repo snippets unless they change the answer.
 
-If the decision is strategic/general:
-- skip repo snippets unless they materially change the answer
+### 3. Freeze the brief
 
-### 3. Form the Architect position first
+Write one immutable brief: a `# Title` line, the question, 2-4 options, constraints, success criterion and compact evidence. Add `Reversible default: <option>` when one option is the lowest-scope reversible choice. Record its sha256; that hash identifies the council in the log. Do not share your own position with any voice.
 
-Before reading other voices, write down:
-- your initial position
-- the three strongest reasons for it
-- the main risk in your preferred path
-
-### 4. Launch three independent voices in parallel
-
-Each subagent gets:
-- the decision question
-- compact context if needed
-- a strict role
-- no unnecessary conversation history
-
-Prompt shape:
+### 4. Run the council
 
 ```text
-You are the [ROLE] on a four-voice decision council.
-
-Question:
-[decision question]
-
-Context:
-[only the relevant snippets or constraints]
-
-Respond with:
-1. Position — 1-2 sentences
-2. Reasoning — 3 concise bullets
-3. Risk — biggest risk in your recommendation
-4. Surprise — one thing the other voices may miss
-
-Be direct. No hedging. Keep it under 300 words.
+python -m src.council --brief-file <brief.md> --level <moderado|complejo|critico> --author <your provider>
 ```
 
-Role emphasis:
-- Skeptic: challenge framing, question assumptions, propose the simplest credible alternative
-- Pragmatist: optimize for speed, simplicity, and real-world execution
-- Critic: surface downside risk, edge cases, and reasons the plan could fail
+`src/council.py` picks three voices from providers other than the author (routes in `config/council-routes.json`), dispatches them through `fbk-delegate` machinery, validates each JSON vote and redacts secrets. `--dry-run` shows the selected voices without dispatching.
 
-### 5. Synthesize with bias guardrails
+Synthesis rules (in code): a 2-of-3 majority wins; a `safety_veto` blocks the option it vetoes even with a majority; a tie uses the declared reversible default; fewer than 2 valid voices from 2 providers ends `Blocked`. Exit 0 decided, 3 blocked, 2 usage error.
 
-- do not dismiss an external view without explaining why
-- if an external voice changed your recommendation, say so explicitly
-- always include the strongest dissent, even if you reject it
-- if two voices align against your initial position, treat that as a real signal
-- keep the raw positions visible before the verdict
+### 5. Log and resume
 
-### 6. Present a compact verdict
-
-```markdown
-## Council: [short decision title]
-
-**Architect:** [1-2 sentence position]
-[1 line on why]
-
-**Skeptic:** [1-2 sentence position]
-[1 line on why]
-
-**Pragmatist:** [1-2 sentence position]
-[1 line on why]
-
-**Critic:** [1-2 sentence position]
-[1 line on why]
-
-### Verdict
-- **Consensus:** [where they align]
-- **Strongest dissent:** [most important disagreement]
-- **Premise check:** [did the Skeptic challenge the question itself?]
-- **Recommendation:** [the synthesized path]
-```
+Append the printed entry to [[decision-log]] through the vault bridge (brief sha256, voices, routes, confidences, `Status: Accepted (council)` or `Blocked`). Then execute the first action of the decision without asking the operator. On `Blocked`, take the reversible default if one was declared; otherwise keep the item open as `Bloqueado-council` and continue with other work.
 
 ## Persistence Rule
 
-If the council materially changes a decision, log it in [[decision-log]]. Do not create ad-hoc notes elsewhere.
+In unattended mode every council is logged in [[decision-log]]; raw briefs and replies stay in the state dir audit (`<state>/council/<sha256>.jsonl`). Do not create ad-hoc notes elsewhere.
 
 ## Multi-Round Follow-up
 
-Default is one round. For a follow-up, keep the new question focused and the Skeptic clean.
+Default is one round. A split council can get a second round with a third provider as tie-breaker (2026-12-21: Muse broke the Graphify and `core_rule` ties).
 
 ## Anti-Patterns
 
 - using council for code review
 - using council when the task is just implementation work
-- feeding the subagents the entire conversation transcript
-- hiding disagreement in the final verdict
-- persisting every decision regardless of importance
+- feeding the voices the conversation transcript or the author's position
+- using a council to override a hard stop
+- hiding disagreement in the logged entry
 
 ## Related
 

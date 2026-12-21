@@ -392,3 +392,20 @@ def test_cli_telemetry_events(code_graph_path, tmp_path):
     assert len(lines) == 2
     assert json.loads(lines[0])["event_type"] == "code_query_started"
     assert json.loads(lines[1])["event_type"] == "code_query_finished"
+
+
+def test_graph_with_call_edges_stays_queryable():
+    """D112: code_graph now emits function/method nodes and defines/calls
+    edges; code_query must accept them and keep resolving module names."""
+    from src.code_graph import build_code_graph
+    from src.code_query import validate_schema
+
+    graph = build_code_graph(
+        {
+            "src/a.py": "from src import b\n\ndef run():\n    return b.helper()\n",
+            "src/b.py": "def helper():\n    return 1\n",
+        }
+    )
+    assert {n["kind"] for n in graph["nodes"]} >= {"module", "function"}
+    validate_schema(graph)
+    assert [e["to"] for e in imports(graph, "src.a")] == ["src/b.py"]

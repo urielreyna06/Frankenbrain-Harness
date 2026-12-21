@@ -31,6 +31,8 @@ from src.code_graph import (
     index_code,
     load_python_files,
     main,
+    query_callees,
+    query_callers,
 )
 
 # --- Fixtures copied literally from real repo files (spec SS6 requirement) ---
@@ -383,3 +385,319 @@ def test_cli_default_output_path(tmp_path):
     repo = _tree(tmp_path)
     index_code(repo, out=None, telemetry=None)
     assert (repo / ".frankenbrain" / "code_graph.json").is_file()
+
+
+# --- Call graph nodes, edges, and CLI queries (D112) ---------------------------
+
+
+def _call_repo(tmp_path: Path) -> Path:
+    """Build a small repo exercising functions, methods, and direct/dynamic calls."""
+    repo = tmp_path / "call_repo"
+    _write(repo, "src/__init__.py", "")
+    _write(
+        repo,
+        "src/core.py",
+        """def leaf():
+    return 1
+
+
+def same_mod_caller():
+    return leaf()
+""",
+    )
+    _write(
+        repo,
+        "src/mod_alias.py",
+        """import json
+import src.core as core_alias
+import src.core
+from src import core
+
+
+def via_alias():
+    return core_alias.leaf()
+
+
+def via_dotted():
+    return src.core.leaf()
+
+
+def via_pkg_import():
+    return core.leaf()
+
+
+def dynamic_only(obj, leaf):
+    obj.leaf()
+    getattr(core_alias, "leaf")()
+    json.dumps({})
+    return leaf()
+""",
+    )
+    _write(
+        repo,
+        "src/from_caller.py",
+        """from src.core import leaf
+from src.core import same_mod_caller as smc
+
+
+def from_direct():
+    return leaf()
+
+
+def from_aliased():
+    return smc()
+
+
+class Worker:
+    def run(self):
+        self.helper()
+        return leaf()
+
+    def helper(self):
+        return 42
+""",
+    )
+    return repo
+
+
+def test_function_and_method_nodes_linked_to_module(tmp_path):
+    repo = _call_repo(tmp_path)
+    graph = build_code_graph(_files(repo))
+    by_id = {node["id"]: node for node in graph["nodes"]}
+
+    assert by_id["src.core:leaf"] == {
+        "id": "src.core:leaf",
+        "module": "src.core",
+        "name": "leaf",
+        "file": "src/core.py",
+        "kind": "function",
+    }
+    assert by_id["src.from_caller:Worker.run"] == {
+        "id": "src.from_caller:Worker.run",
+        "module": "src.from_caller",
+        "name": "Worker.run",
+        "file": "src/from_caller.py",
+        "kind": "method",
+    }
+    assert by_id["src.from_caller:Worker.helper"]["kind"] == "method"
+
+    defines = {(e["from"], e["to"]) for e in graph["edges"] if e["kind"] == "defines"}
+    assert ("src/core.py", "src.core:leaf") in defines
+    assert ("src/from_caller.py", "src.from_caller:Worker.run") in defines
+    assert ("src/from_caller.py", "src.from_caller:Worker.helper") in defines
+
+
+def test_direct_same_module_call_edge(tmp_path):
+    repo = _call_repo(tmp_path)
+    graph = build_code_graph(_files(repo))
+    calls = {(e["from"], e["to"]) for e in graph["edges"] if e["kind"] == "calls"}
+    assert ("src.core:same_mod_caller", "src.core:leaf") in calls
+
+
+def test_imported_module_call_edges(tmp_path):
+    repo = _call_repo(tmp_path)
+    graph = build_code_graph(_files(repo))
+    calls = {(e["from"], e["to"]) for e in graph["edges"] if e["kind"] == "calls"}
+    assert ("src.mod_alias:via_alias", "src.core:leaf") in calls
+    assert ("src.mod_alias:via_dotted", "src.core:leaf") in calls
+    assert ("src.mod_alias:via_pkg_import", "src.core:leaf") in calls
+
+
+def test_from_import_call_edges_and_method_caller(tmp_path):
+    repo = _call_repo(tmp_path)
+    graph = build_code_graph(_files(repo))
+    calls = {(e["from"], e["to"]) for e in graph["edges"] if e["kind"] == "calls"}
+    assert ("src.from_caller:from_direct", "src.core:leaf") in calls
+    assert ("src.from_caller:from_aliased", "src.core:same_mod_caller") in calls
+    assert ("src.from_caller:Worker.run", "src.core:leaf") in calls
+
+
+def test_dynamic_and_object_attribute_calls_skipped(tmp_path):
+    repo = _call_repo(tmp_path)
+    graph = build_code_graph(_files(repo))
+    calls = [e for e in graph["edges"] if e["kind"] == "calls"]
+    assert all(e["provenance"] == "EXTRACTED" for e in calls)
+    assert graph["summary"]["edges_inferred"] == 0
+
+    # dynamic_only calls obj.leaf(), getattr(...)(), json.dumps(), and shadowed param leaf().
+    assert not any(e["from"] == "src.mod_alias:dynamic_only" for e in calls)
+    # Worker.run calls self.helper() (object attribute call) -> skipped.
+    assert not any(
+        e["from"] == "src.from_caller:Worker.run"
+        and e["to"] == "src.from_caller:Worker.helper"
+        for e in calls
+    )
+
+
+def test_cli_callers_and_callees_output(tmp_path, capsys):
+    repo = _call_repo(tmp_path)
+
+    code = main(["--root", str(repo), "--callers", "leaf"])
+    assert code == 0
+    callers_doc = json.loads(capsys.readouterr().out)
+    assert callers_doc["direction"] == "callers"
+    assert callers_doc["matched_nodes"] == ["src.core:leaf"]
+    caller_ids = [item["caller"] for item in callers_doc["callers"]]
+    assert caller_ids == [
+        "src.core:same_mod_caller",
+        "src.from_caller:Worker.run",
+        "src.from_caller:from_direct",
+        "src.mod_alias:via_alias",
+        "src.mod_alias:via_dotted",
+        "src.mod_alias:via_pkg_import",
+    ]
+    # Querying does not write code_graph.json.
+    assert not (repo / ".frankenbrain" / "code_graph.json").exists()
+
+    code = main(["--root", str(repo), "--callees", "src.from_caller:Worker.run"])
+    assert code == 0
+    callees_doc = json.loads(capsys.readouterr().out)
+    assert callees_doc["direction"] == "callees"
+    assert callees_doc["matched_nodes"] == ["src.from_caller:Worker.run"]
+    assert callees_doc["callees"] == [
+        {
+            "callee": "src.core:leaf",
+            "caller": "src.from_caller:Worker.run",
+            "file": "src/core.py",
+            "kind": "function",
+            "module": "src.core",
+        }
+    ]
+
+
+def test_query_helpers_match_by_name_and_full_id(tmp_path):
+    repo = _call_repo(tmp_path)
+    graph = build_code_graph(_files(repo))
+
+    by_id = query_callers(graph, "src.core:same_mod_caller")
+    assert [c["caller"] for c in by_id["callers"]] == ["src.from_caller:from_aliased"]
+
+    by_method_name = query_callees(graph, "Worker.run")
+    assert [c["callee"] for c in by_method_name["callees"]] == ["src.core:leaf"]
+
+    missing = query_callers(graph, "does_not_exist")
+    assert missing["matched_nodes"] == []
+    assert missing["callers"] == []
+
+
+def _shadow_repo(tmp_path: Path, caller_source: str) -> Path:
+    repo = tmp_path / "shadow_repo"
+    _write(repo, "src/__init__.py", "")
+    _write(repo, "src/a.py", "def helper():\n    return 1\n")
+    _write(repo, "src/b.py", "def helper():\n    return 2\n")
+    _write(repo, "src/caller.py", caller_source)
+    return repo
+
+
+def _calls_from(graph, caller: str):
+    return [
+        (e["from"], e["to"])
+        for e in graph["edges"]
+        if e["kind"] == "calls" and e["from"] == caller
+    ]
+
+
+def test_shadow_assign_rebinding_no_false_call(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def make():\n    return helper\n\n\n"
+        "def caller():\n    helper = make()\n    return helper()\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert ("src.caller:caller", "src.a:helper") not in _calls_from(
+        graph, "src.caller:caller"
+    )
+    assert _calls_from(graph, "src.caller:caller") == [
+        ("src.caller:caller", "src.caller:make")
+    ]
+
+
+def test_shadow_comprehension_target_no_false_call(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def caller(fns):\n    return [helper() for helper in fns]\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert _calls_from(graph, "src.caller:caller") == []
+
+
+def test_shadow_with_as_no_false_call(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def caller(p):\n    with open(p) as helper:\n        return helper()\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert _calls_from(graph, "src.caller:caller") == []
+
+
+def test_shadow_local_unresolved_import_no_false_call(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def caller():\n    import os.path as helper\n    return helper()\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert _calls_from(graph, "src.caller:caller") == []
+
+
+def test_shadow_lambda_argument_no_false_call(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def caller():\n    return (lambda helper: helper())(1)\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert _calls_from(graph, "src.caller:caller") == []
+
+
+def test_shadow_walrus_no_false_call(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def make():\n    return helper\n\n\n"
+        "def caller():\n    value = (helper := make())\n    return helper()\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert _calls_from(graph, "src.caller:caller") == [
+        ("src.caller:caller", "src.caller:make")
+    ]
+
+
+def test_shadow_for_except_and_augassign_no_false_call(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def caller(items):\n"
+        "    for helper in items:\n"
+        "        helper()\n"
+        "    try:\n"
+        "        pass\n"
+        "    except Exception as helper:\n"
+        "        helper()\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert _calls_from(graph, "src.caller:caller") == []
+
+
+def test_local_resolved_import_rebinds_to_other_module(tmp_path):
+    repo = _shadow_repo(
+        tmp_path,
+        "from src.a import helper\n\n\n"
+        "def caller():\n    from src.b import helper\n    return helper()\n",
+    )
+    graph = build_code_graph(_files(repo))
+    assert _calls_from(graph, "src.caller:caller") == [
+        ("src.caller:caller", "src.b:helper")
+    ]
+
+
+def test_load_python_files_inside_dot_parent_dir(tmp_path):
+    worktree = tmp_path / ".claude" / "worktrees" / "repo"
+    _write(worktree, "src/a.py", "def f():\n    return 1\n")
+    _write(worktree, "src/.hidden/b.py", "def g():\n    return 2\n")
+    files = load_python_files(worktree)
+    assert "src/a.py" in files
+    assert "src/.hidden/b.py" not in files

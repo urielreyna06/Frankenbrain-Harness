@@ -357,6 +357,80 @@ def test_real_vault_multi_scenario_routing(
 
 
 @_REAL_VAULT_SKIP
+@pytest.mark.parametrize(
+    ("prompt", "expected_slug"),
+    [
+        pytest.param(
+            "investiga en paralelo tres opciones de librerías de colas y compáralas sin tocar el código",
+            "parallel-readonly-scouts",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
+            ),
+        ),
+        pytest.param(
+            "necesito que un especialista en arquitectura de seguridad revise el diseño de autenticación",
+            "codex-e2-specialists",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
+            ),
+        ),
+        pytest.param(
+            "lanza varias investigaciones independientes en paralelo sobre opciones de caché y consolida los hallazgos sin modificar nada",
+            "parallel-readonly-scouts",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
+            ),
+        ),
+        (
+            "run independent read-only investigations in parallel and merge the findings",
+            "parallel-readonly-scouts",
+        ),
+        pytest.param(
+            "quiero que un especialista SRE de fiabilidad revise nuestras alertas",
+            "codex-e2-specialists",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
+            ),
+        ),
+        pytest.param(
+            "necesito un especialista en pruebas de API para este endpoint",
+            "codex-e2-specialists",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="D114: lexical router lacks Spanish stemming/synonyms; top-1 is correct but below HIGH_CONFIDENCE",
+            ),
+        ),
+        (
+            "select a specialist agent for software architecture",
+            "codex-e2-specialists",
+        ),
+    ],
+    ids=[
+        "parallel-readonly-scouts",
+        "codex-e2-specialists",
+        "parallel-readonly-scouts-cache-holdout",
+        "parallel-readonly-scouts-english-holdout",
+        "codex-e2-specialists-sre-holdout",
+        "codex-e2-specialists-api-holdout",
+        "codex-e2-specialists-architecture-holdout",
+    ],
+)
+def test_real_vault_unnamed_tool_prompts_route_high_confidence(
+    prompt: str,
+    expected_slug: str,
+) -> None:
+    catalog = load_skill_catalog(REAL_VAULT)
+    result = route_skills(prompt, catalog)
+
+    assert result.decision == HIGH_CONFIDENCE
+    assert result.selected == (expected_slug,)
+
+
+@_REAL_VAULT_SKIP
 def test_real_vault_do_not_trigger_veto_prevents_misfire() -> None:
     catalog = load_skill_catalog(REAL_VAULT)
     full_cfg = RouterConfig(top_k=len(catalog))
@@ -1199,3 +1273,85 @@ def test_dormant_notices_skips_cwd_scan_when_no_ledger_or_no_triggers(
         "Harvest IPs dormidos para frontend: test/IP-1 (Audit determinista de UI)"
     ]
     assert scan_calls == [work_dir]
+
+
+ROUTING_RANK_CASES = [
+    (
+        "investiga en paralelo tres opciones de librerías de colas y compáralas sin tocar el código",
+        "parallel-readonly-scouts",
+    ),
+    (
+        "lanza varias investigaciones independientes en paralelo sobre opciones de caché y consolida los hallazgos sin modificar nada",
+        "parallel-readonly-scouts",
+    ),
+    (
+        "run independent read-only investigations in parallel and merge the findings",
+        "parallel-readonly-scouts",
+    ),
+    (
+        "explora en paralelo tres alternativas de base de datos sin escribir código",
+        "parallel-readonly-scouts",
+    ),
+    (
+        "busca en paralelo cómo resuelven otros proyectos el rate limiting, solo lectura",
+        "parallel-readonly-scouts",
+    ),
+    (
+        "necesito que un especialista en arquitectura de seguridad revise el diseño de autenticación",
+        "codex-e2-specialists",
+    ),
+    (
+        "quiero que un especialista SRE de fiabilidad revise nuestras alertas",
+        "codex-e2-specialists",
+    ),
+    (
+        "necesito un especialista en pruebas de API para este endpoint",
+        "codex-e2-specialists",
+    ),
+    (
+        "pick the right specialist agent for software architecture",
+        "codex-e2-specialists",
+    ),
+    ("pide a un experto en DevOps que revise el pipeline", "codex-e2-specialists"),
+    (
+        "busca un especialista en redacción técnica para la documentación",
+        "codex-e2-specialists",
+    ),
+]
+
+
+@_REAL_VAULT_SKIP
+@pytest.mark.parametrize(("prompt", "expected_slug"), ROUTING_RANK_CASES)
+def test_real_vault_unnamed_tool_prompts_rank_first(
+    prompt: str, expected_slug: str
+) -> None:
+    """Held-out phrasings (not copied into any description) must rank the
+    right skill first even when confidence stays below HIGH_CONFIDENCE (D114)."""
+    catalog = load_skill_catalog(REAL_VAULT)
+    result = route_skills(prompt, catalog)
+    assert result.candidates and result.candidates[0].name == expected_slug
+
+
+@_REAL_VAULT_SKIP
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "¿Qué módulos llaman a build_child_env y cómo se conectan?",
+        "show me the call graph of who calls spawn",
+    ],
+)
+def test_real_vault_code_graph_route_high_confidence(prompt: str) -> None:
+    """D015 route 1 (D112): who-calls-what questions route to code-graph."""
+    result = route_skills(prompt, load_skill_catalog(REAL_VAULT))
+    assert result.decision == HIGH_CONFIDENCE
+    assert result.selected == ("code-graph",)
+
+
+@_REAL_VAULT_SKIP
+def test_real_vault_code_graph_ranks_first_on_spanish_phrasing() -> None:
+    """D015 route 1: ranks first even when confidence stays low (D114)."""
+    result = route_skills(
+        "quién llama a la función dispatch dentro del repo",
+        load_skill_catalog(REAL_VAULT),
+    )
+    assert result.candidates and result.candidates[0].name == "code-graph"

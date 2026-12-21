@@ -1,7 +1,7 @@
 # Deterministic FBK jobs for Windows Task Scheduler (no language-model agent, no bypass).
 # Replaces the Orca automations paused by D057. Each job runs fixed, read-only or
 # bridge-only commands, writes a report to <state dir>\reports\ and a log to the state dir,
-# and never repairs, commits, pushes or deletes. Repairs stay with the operator.
+# and never repairs, commits, pushes or deletes; bounded repair belongs to the unattended LLM lane (D111, pending).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File bin\fbk-scheduled.ps1 <job>
 #   jobs: weekly-health | pc-health | learning-collect | security-check
@@ -36,7 +36,8 @@ $steps = switch ($Job) {
         ) }
     'learning-collect' { @(
             @{ name = 'learn_collect --collect'; args = @('-m', 'src.learn_collect', '--collect') },
-            @{ name = 'learning inbox (pending)'; args = @('-m', 'src.learning_capture', '--count') }
+            @{ name = 'learning inbox (pending)'; args = @('-m', 'src.learning_capture', '--count') },
+            @{ name = 'learning promote-drafts (rule_candidate)'; args = @('-m', 'src.learning_capture', '--promote-drafts') }
         ) }
     'security-check' { @(
             @{ name = 'security_check'; args = @('-m', 'src.security_check', '--summarize', '--model', 'qwen3.5:4b', '--out', (Join-Path $reports "security-check-$date.md")) }
@@ -68,7 +69,7 @@ foreach ($s in $steps) {
     $tail = ($out.TrimEnd() -split "`r?`n" | Select-Object -Last 40) -join "`n"
     $lines += "## $($s.name) - $mark, ${secs}s", '', '```', $tail, '```', ''
 }
-$summary = if ($failed) { "**$failed paso(s) con fallo: revisar.** Este runner no repara; abre una sesion y pide la reparacion." } else { 'Todos los pasos terminaron con exit 0.' }
+$summary = if ($failed) { "**$failed paso(s) con fallo: revisar.** Este runner determinista no repara; la reparacion acotada corresponde al carril LLM desatendido (D111, pendiente)." } else { 'Todos los pasos terminaron con exit 0.' }
 $lines = $lines[0..1] + @($summary, '') + $lines[2..($lines.Count - 1)]
 $report = Join-Path $reports "$Job-$date.md"
 if ($Job -eq 'pc-health') { $report = Join-Path $reports "pc-health-$date.run.md" }

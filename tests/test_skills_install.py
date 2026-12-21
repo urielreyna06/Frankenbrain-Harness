@@ -1,8 +1,11 @@
+import os
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import src.skills_install as skills_install
 from src.skills_install import (
     InvalidSkillError,
     discover_skills,
@@ -317,16 +320,192 @@ class TestCli:
         assert (target / "a").is_dir()
 
 
-def test_windows_symlink_privilege_message(tmp_path, monkeypatch, capsys):
-    _make_skill(tmp_path, "example")
-
-    def denied(*args, **kwargs):
+def _deny_symlinks(monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(*args: object, **kwargs: object) -> None:
         error = OSError("privilege")
-        error.winerror = 1314
+        error.winerror = 1314  # type: ignore[attr-defined]
         raise error
 
-    monkeypatch.setattr(Path, "symlink_to", denied)
-    with pytest.raises(SystemExit) as exc:
-        main(["--vault", str(tmp_path), "--target", str(tmp_path / "runtime")])
-    assert exc.value.code == 1
-    assert "Modo Desarrollador" in capsys.readouterr().err
+    monkeypatch.setattr(os, "symlink", denied)
+
+
+def _fake_junction_backend(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Stand in for ``_winapi.CreateJunction`` backed by the real one if present."""
+    calls: list[tuple[str, str]] = []
+    real_symlink = os.symlink
+    real_create = (
+        skills_install._winapi.CreateJunction
+        if skills_install._winapi is not None
+        else None
+    )
+
+    def fake_create_junction(src: str, dst: str) -> None:
+        calls.append((src, dst))
+        if real_create is not None:
+            real_create(src, dst)
+        else:
+            real_symlink(src, dst, target_is_directory=True)
+
+    if skills_install._winapi is None:
+        fake = SimpleNamespace(CreateJunction=fake_create_junction)
+        monkeypatch.setattr(skills_install, "_winapi", fake)
+    else:
+        monkeypatch.setattr(
+            skills_install._winapi, "CreateJunction", fake_create_junction
+        )
+    return calls
+
+
+class TestJunctionFallback:
+    def test_winerror_1314_falls_back_to_junction(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        src = _make_skill(tmp_path, "a")
+        target = tmp_path / "t"
+        calls = _fake_junction_backend(monkeypatch)
+        _deny_symlinks(monkeypatch)
+
+        plans = install_skills(tmp_path, (target,))
+
+        assert calls == [(str(src), str(target / "a"))]
+        assert plans[0].link_kind == "junction"
+        assert (target / "a").resolve() == src.resolve()
+        assert ((target / "a") / "SKILL.md").is_file()
+
+    def test_fallback_is_idempotent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_skill(tmp_path, "a")
+        target = tmp_path / "t"
+        calls = _fake_junction_backend(monkeypatch)
+        _deny_symlinks(monkeypatch)
+
+        install_skills(tmp_path, (target,))
+        plans = install_skills(tmp_path, (target,))
+
+        assert plans[0].action == "already-correct"
+        assert len(calls) == 1
+
+    def test_dry_run_reports_would_create_junction(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _make_skill(tmp_path, "a")
+        target = tmp_path / "t"
+        calls = _fake_junction_backend(monkeypatch)
+        _deny_symlinks(monkeypatch)
+        if os.name != "nt":
+            monkeypatch.setattr(skills_install, "_symlinks_available", lambda: False)
+
+        plans = install_skills(tmp_path, (target,), dry_run=True)
+        assert plans[0].link_kind == "junction"
+        main(["--vault", str(tmp_path), "--target", str(target), "--dry-run"])
+        assert "would create junction" in capsys.readouterr().out
+        assert calls == []
+        assert not target.exists()
+
+    def test_cli_reports_junction_kind(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _make_skill(tmp_path, "a")
+        target = tmp_path / "t"
+        _fake_junction_backend(monkeypatch)
+        _deny_symlinks(monkeypatch)
+
+        main(["--vault", str(tmp_path), "--target", str(target)])
+
+        assert "create junction" in capsys.readouterr().out
+
+    def test_privilege_message_when_junction_unavailable(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        _make_skill(tmp_path, "example")
+        _deny_symlinks(monkeypatch)
+        monkeypatch.setattr(skills_install, "_winapi", None)
+
+        with pytest.raises(SystemExit) as exc:
+            main(["--vault", str(tmp_path), "--target", str(tmp_path / "runtime")])
+        assert exc.value.code == 1
+        assert "Modo Desarrollador" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(
+    os.name != "nt" or skills_install._winapi is None,
+    reason="real directory junctions require Windows",
+)
+class TestRealJunctions:
+    def _make_junction(self, src: Path, link: Path) -> None:
+        assert skills_install._winapi is not None
+        skills_install._winapi.CreateJunction(str(src), str(link))
+
+    def test_existing_correct_junction_is_already_correct(self, tmp_path: Path) -> None:
+        src = _make_skill(tmp_path, "a")
+        target = tmp_path / "t"
+        target.mkdir()
+        link = target / "a"
+        self._make_junction(src, link)
+        try:
+            plans = plan_links(discover_skills(tmp_path), (target,))
+            assert plans[0].action == "already-correct"
+            assert plans[0].link_kind == "junction"
+            plans = install_skills(tmp_path, (target,))
+            assert plans[0].action == "already-correct"
+        finally:
+            os.rmdir(link)
+
+    def test_junction_elsewhere_is_a_conflict(self, tmp_path: Path) -> None:
+        _make_skill(tmp_path, "a")
+        other = tmp_path / "somewhere-else"
+        other.mkdir()
+        target = tmp_path / "t"
+        target.mkdir()
+        link = target / "a"
+        self._make_junction(other, link)
+        try:
+            plans = plan_links(discover_skills(tmp_path), (target,))
+            assert plans[0].action == "conflict"
+            assert plans[0].link_kind == "junction"
+            install_skills(tmp_path, (target,))
+            assert os.path.realpath(link) == os.path.realpath(other)
+        finally:
+            os.rmdir(link)
+
+    def test_force_replaces_conflicting_junction(self, tmp_path: Path) -> None:
+        src = _make_skill(tmp_path, "a")
+        other = tmp_path / "somewhere-else"
+        other.mkdir()
+        (other / "marker.txt").write_text("keep me", encoding="utf-8")
+        target = tmp_path / "t"
+        target.mkdir()
+        link = target / "a"
+        self._make_junction(other, link)
+
+        install_skills(tmp_path, (target,), force=True)
+
+        assert os.path.realpath(link) == os.path.realpath(src)
+        assert (other / "marker.txt").read_text(encoding="utf-8") == "keep me"
+        # tmp cleanup must not follow the replacement link into the source.
+        if skills_install._is_link(link):
+            skills_install._remove_link(link)
+
+    def test_real_junction_created_and_idempotent(self, tmp_path: Path) -> None:
+        src = _make_skill(tmp_path, "a")
+        target = tmp_path / "t"
+        link = target / "a"
+        install_skills(tmp_path, (target,))
+        try:
+            assert (link / "SKILL.md").is_file()
+            assert os.path.realpath(link) == os.path.realpath(src)
+            plans = install_skills(tmp_path, (target,))
+            assert plans[0].action == "already-correct"
+        finally:
+            if skills_install._is_link(link):
+                skills_install._remove_link(link)

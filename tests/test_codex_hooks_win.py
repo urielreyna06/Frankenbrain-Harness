@@ -91,6 +91,15 @@ def test_weekly_schedule_has_review_and_missing_python_fails_cleanly(tmp_path):
     assert "Python" in result.stderr + result.stdout
 
 
+def test_learning_collect_promotes_drafts():
+    script = (ROOT / "bin/fbk-scheduled.ps1").read_text()
+    start = script.index("'learning-collect' {")
+    end = script.index("'security-check'", start)
+    block = script[start:end]
+    assert "'-m', 'src.learning_capture', '--promote-drafts'" in block
+    assert block.index("--collect") < block.index("--promote-drafts")
+
+
 def test_hardstop_allow_path_returns_empty_stdout_and_zero_exit():
     """Advisor gate r1 fix: benign allowed commands must return exit 0 with empty stdout."""
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo ok"}})

@@ -9,8 +9,9 @@ Contract locked by ``tests/test_code_query.py``:
 
 - ``load_code_graph`` validates the code-graph contract (``kind:
   "code_graph"``; node ``id``/``module`` non-empty and unique, node ``kind`` in
-  ``module``/``test``; edge ``from``/``to``/``target``/``kind``/``provenance``
-  non-empty, edge ``kind`` in ``import``/``test-covers``). Reuses the N2 error
+  ``module``/``test``/``function``/``method``; edge
+  ``from``/``to``/``target``/``kind``/``provenance`` non-empty, edge ``kind``
+  in ``import``/``test-covers``/``defines``/``calls``). Reuses the N2 error
   classes.
 - Node identifiers resolve by exact relpath id or by dotted module name.
 - ``imports`` = outgoing ``import`` edges; ``imported_by`` = incoming
@@ -57,8 +58,11 @@ except ImportError:  # pragma: no cover - direct-invocation fallback
 #: Default graph path mirrors N4's derived-artifact location (repo root).
 DEFAULT_GRAPH = Path.cwd() / ".frankenbrain" / "code_graph.json"
 
-_VALID_NODE_KINDS = ("module", "test")
-_VALID_EDGE_KINDS = ("import", "test-covers")
+_VALID_NODE_KINDS = ("module", "test", "function", "method")
+_VALID_EDGE_KINDS = ("import", "test-covers", "defines", "calls")
+#: Module-name lookups only consider file-level nodes: function and method
+#: nodes (D112) share their module's ``module`` value.
+_FILE_NODE_KINDS = ("module", "test")
 
 
 def validate_schema(data: dict) -> None:
@@ -142,7 +146,11 @@ def _resolve_node(graph: dict, node: str) -> str:
     query = node.strip()
     if query in {n["id"] for n in graph["nodes"]}:
         return query
-    matches = [n["id"] for n in graph["nodes"] if n["module"] == query]
+    matches = [
+        n["id"]
+        for n in graph["nodes"]
+        if n["module"] == query and n.get("kind") in _FILE_NODE_KINDS
+    ]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:

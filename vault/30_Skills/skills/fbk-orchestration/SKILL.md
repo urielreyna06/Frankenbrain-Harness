@@ -63,9 +63,9 @@ Keep one active stage on the same files. For each subtask, classify separately a
 | Complejo | 6–12 / cross-cutting | cross-system | unit + integration + critical E2E | several choices | sensitive data / non-prod infra | Opus / high | 25–60k |
 | Crítico | 13+ / irreversible | loss/security/service | full suite + E2E + rollback | architecture | production DB/infra/secrets | Opus / max if supported | 60–120k |
 
-Phases: 0 intake; 1 research/reuse; 2 plan/G1; 3 scaffold only for a new system; 4 TDD or direct check; 5 review; 6 local commit/G2 only when requested or authorized. Trivial executes 0,4,5; Leve 0,1,4,5; Moderado 0,1,2,4,5; Complejo adds brainstorming only for alternatives; Crítico uses every applicable phase and a security/rollback review. Verification and final report always apply. Ask for confirmation before execution only at Moderado+ when the operator has not already authorized the concrete work; Trivial/Leve proceed. `config/orchestration-preauth.json` (directive 2026-12-13) preauthorizes moderado, complejo and critico: the `UserPromptSubmit` hook then says "Preautorizado" and adds an "Orquesta" directive instead of asking; a missing or invalid file means no preauthorization. The hard stop still governs destructive, major and edge actions.
+Phases: 0 intake; 1 research/reuse; 2 plan/G1; 3 scaffold only for a new system; 4 TDD or direct check; 5 review; 6 local commit/G2 only when requested or authorized. Trivial executes 0,4,5; Leve 0,1,4,5; Moderado 0,1,2,4,5; Complejo adds brainstorming only for alternatives; Crítico uses every applicable phase and a security/rollback review. Verification and final report always apply. Execute authorized work under preauthorization and gates; unresolved choices go to council (D110); Trivial/Leve proceed. `config/orchestration-preauth.json` (directive 2026-12-13) preauthorizes moderado, complejo and critico: the `UserPromptSubmit` hook then says "Preautorizado" and adds an "Orquesta" directive instead of asking; a missing or invalid file means no preauthorization. The hard stop still governs destructive, major and edge actions.
 
-On a failed test, degraded result, newly discovered scope or HIGH/CRITICAL review finding, raise at least one level, record `escalated_to`, re-evaluate before continuing and do not blindly rerun a side-effecting prompt. Gates G1/G2 are recorded in the item's Orca terminal when relevant; prior attended approval may satisfy them. Push, PR, installs and trust prompts remain separate operator decisions.
+On a failed test, degraded result, newly discovered scope or HIGH/CRITICAL review finding, raise at least one level, record `escalated_to`, re-evaluate before continuing and do not blindly rerun a side-effecting prompt. Gates G1/G2 are recorded in the item's Orca terminal when relevant; prior attended approval may satisfy them. Push, PR, installs and trust prompts remain separate limits: deny and log what has no safe path, convene a council, and continue with permitted work.
 
 ## Delegate run rules (learnt 2026-10-25/26)
 
@@ -73,12 +73,12 @@ On a failed test, degraded result, newly discovered scope or HIGH/CRITICAL revie
 - Run OpenCode from a small directory and pass files with `-f`: from the repo cwd it hangs at the project snapshot on `/mnt/a`.
 - Muse only through `--agent muse`: the default `build` agent fails on the REA MCP schema depth.
 - Close stdin for every background delegate (`< /dev/null`): both `opencode run` and `codex exec` otherwise wait for input until the timeout (confirmed 2026-10-26).
-- Wrap every delegate in `timeout`. Effort: Codex `-c model_reasoning_effort=medium`, OpenCode default variant (operator, 2026-10-26: budget plans). Higher effort only on operator request.
+- Wrap every delegate in `timeout`. Effort: Codex `-c model_reasoning_effort=medium`, OpenCode default variant (operator, 2026-10-26: budget plans). Higher effort only on workload-tier escalation or a recorded council decision (D110).
 - Evidence: `.frankenbrain/backups/011/deepseek-stall-2026-10-25.md`.
 
 ## Hard stop
 
-Delegates may work wherever the task needs ([[decision-log]] 2026-10-26). Before any destructive, edge or major action — deleting or overwriting data, history rewrites, mass renames, config or permission changes, installs, anything outside the item's worktree — stop and ask the operator: what and why, the evidence, and at least one conservative alternative. Unattended runs stay off until this stop is enforced by a hook, deny rule or test.
+Delegates may work wherever the task needs ([[decision-log]] 2026-10-26). Before any destructive, edge or major action — deleting or overwriting data, history rewrites, mass renames, config or permission changes, installs, anything outside the item's worktree — deny and log destructive, edge or major actions and convene a council for a safe path: what and why, the evidence, and at least one conservative alternative. Unattended runs are enabled when the mechanical gates pass (D058, D092, D110, D111).
 
 ## Commands (D005 run; delegation via fbk-delegate since B22)
 
@@ -115,5 +115,5 @@ Redirect delegate output to files so the run is auditable; a delegate run can ta
 - No permission bypass, no `--dangerously-skip-permissions`, no `opencode run --auto`, no Relay or yolo, no unapproved commercial providers.
 - Vault reads and writes only through `bin/fbk` bridges. `read_note` emits the note byte-exact (D039, fixed 2026-10-26).
 - Never copy secrets into backups or briefs; hash account state instead of copying it.
-- Do not publish, push or delete remote refs without explicit approval of the concrete result.
+- Publish, push or delete remote refs only through gated paths (`worker_verify` + `local_ci --fast` + advisor gate, or the `FBK Harness Sync` task); otherwise deny and log.
 - Scheduled healthchecks and upstream comparisons report only; adoption is separate FBK work with tests and review.

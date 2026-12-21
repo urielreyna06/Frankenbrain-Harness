@@ -266,6 +266,54 @@ def resolve_launcher(
 OPENCODE_LOCK_RELATIVE_PATH = Path(".frankenbrain") / "opencode.lock"
 """Gitignored lock file serialising OpenCode across processes (012-R06)."""
 
+DELEGATE_STATE_RELATIVE_DIR = Path(".frankenbrain") / "delegate-state"
+"""Gitignored per-task live state files for observability (e.g. Fleet Flow)."""
+
+_SAFE_STATE_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _delegate_state_path(repo: Path, task_id: str) -> Path:
+    safe = _SAFE_STATE_ID_RE.sub("_", task_id.strip())[:80] or "task"
+    return repo / DELEGATE_STATE_RELATIVE_DIR / f"{safe}.json"
+
+
+def _write_delegate_state(
+    repo: Path,
+    task: DelegationTask,
+    *,
+    status: str,
+    attempt: int,
+    started_at_ms: int,
+    reason: str | None = None,
+) -> None:
+    """Best-effort atomic write of live delegate metadata (never prompts)."""
+    provider, _, spec = task.route.partition(":")
+    model = spec.partition(":")[0] if spec else ""
+    payload = {
+        "taskId": task.task_id,
+        "provider": provider or task.agent,
+        "model": model,
+        "route": task.route,
+        "agent": task.agent,
+        "pid": os.getpid(),
+        "parentSessionId": os.environ.get("ORCA_AGENT_SESSION_ID") or None,
+        "repo": str(repo),
+        "cwd": task.cwd,
+        "attempt": attempt,
+        "status": status,
+        "reason": reason,
+        "startedAt": started_at_ms,
+        "updatedAt": int(time.time() * 1000),
+    }
+    try:
+        _write_text_atomic(
+            _delegate_state_path(repo, task.task_id),
+            json.dumps(payload, ensure_ascii=True, indent=2) + "\n",
+        )
+    except OSError:
+        pass
+
+
 OPENCODE_LOCK_POLL_S = 0.05
 
 
@@ -665,7 +713,22 @@ def dispatch(
         record.append_jsonl(log_path)
 
     def result(status, output, reason) -> DispatchResult:
+        if state_repo is not None:
+            final_state = "done" if status == "ok" else "failed"
+            _write_delegate_state(
+                state_repo,
+                state_task,
+                status=final_state,
+                attempt=max(attempt, 1),
+                started_at_ms=started_at_ms,
+                reason=reason,
+            )
         return DispatchResult(status, len(records), tuple(records), output, reason)
+
+    state_repo: Path | None = None
+    state_task: DelegationTask = task
+    started_at_ms = int(time.time() * 1000)
+    attempt = 0
 
     gate = preference_gate(task, allowlist=paths, executor_available=executor_available)
     if gate.status != "dispatch":
@@ -702,6 +765,15 @@ def dispatch(
         stdout, stderr, code, timed_out = "", "", None, False
         try:
             real_cwd, real_repo = check_scope(current.cwd, current.repo, paths)
+            state_repo = real_repo
+            state_task = current
+            _write_delegate_state(
+                real_repo,
+                current,
+                status="running",
+                attempt=attempt,
+                started_at_ms=started_at_ms,
+            )
             extra = (
                 {"input": current.prompt}
                 if current.route.startswith(STDIN_ROUTES)

@@ -24,8 +24,14 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from dataclasses import dataclass
+import tempfile
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+try:
+    import _winapi
+except ImportError:  # pragma: no cover - non-Windows
+    _winapi = None  # type: ignore[assignment]
 
 try:
     from src.frontmatter import parse_frontmatter
@@ -69,6 +75,80 @@ class LinkPlan:
     source: Path
     target: Path
     action: str  # "create" | "already-correct" | "conflict"
+    link_kind: str = field(default="symlink", compare=False)
+    # "symlink" | "junction" | "" (conflict with a real file/directory)
+
+
+def _is_junction(path: Path) -> bool:
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is None:
+        return False
+    try:
+        return bool(isjunction(path))
+    except OSError:
+        return False
+
+
+def _is_link(path: Path) -> bool:
+    """True for a symlink or a Windows directory junction."""
+    return path.is_symlink() or _is_junction(path)
+
+
+def _existing_link_kind(path: Path) -> str:
+    if _is_junction(path):
+        return "junction"
+    if path.is_symlink():
+        return "symlink"
+    return ""
+
+
+def _remove_link(path: Path) -> None:
+    """Remove a symlink or junction without touching its target.
+
+    Callers must check :func:`_is_link` first: a real directory is never
+    passed here, so ``rmdir`` on a junction cannot delete real content.
+    """
+    if _is_junction(path) and not path.is_symlink():
+        try:
+            path.rmdir()
+            return
+        except OSError:
+            pass
+    path.unlink()
+
+
+def _symlinks_available() -> bool:
+    """Probe directory-symlink creation in a temp dir (Windows only)."""
+    if os.name != "nt":
+        return True
+    try:
+        with tempfile.TemporaryDirectory(prefix="fbk-symlink-probe-") as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            source.mkdir()
+            link = root / "link"
+            link.symlink_to(source, target_is_directory=True)
+            link.unlink()
+    except OSError:
+        return False
+    return True
+
+
+def _create_link(source: Path, target: Path) -> str:
+    """Create a directory link; fall back to a junction on WinError 1314.
+
+    Returns the kind actually created (``"symlink"`` or ``"junction"``).
+    """
+    try:
+        target.symlink_to(source, target_is_directory=True)
+        return "symlink"
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        if _winapi is None or not source.is_dir():
+            raise
+        _winapi.CreateJunction(str(source), str(target))
+        return "junction"
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -109,20 +189,33 @@ def discover_skills(vault_root: Path) -> list[Skill]:
 def plan_links(skills: list[Skill], targets: tuple[Path, ...]) -> list[LinkPlan]:
     """Compute what would change. Pure: reads the filesystem, writes nothing."""
     plans: list[LinkPlan] = []
+    symlinks_available: bool | None = None
     for target_root in targets:
         for skill in skills:
             link = target_root / skill.link_name
-            if link.is_symlink():
+            if _is_link(link):
                 action = (
                     "already-correct"
-                    if os.path.realpath(link) == os.path.realpath(skill.path)
+                    if os.path.normcase(os.path.realpath(link))
+                    == os.path.normcase(os.path.realpath(skill.path))
                     else "conflict"
                 )
+                kind = _existing_link_kind(link)
             elif link.exists():
                 action = "conflict"
+                kind = ""
             else:
                 action = "create"
-            plans.append(LinkPlan(source=skill.path, target=link, action=action))
+                if symlinks_available is None:
+                    symlinks_available = _symlinks_available()
+                kind = (
+                    "junction"
+                    if not symlinks_available and skill.path.is_dir()
+                    else "symlink"
+                )
+            plans.append(
+                LinkPlan(source=skill.path, target=link, action=action, link_kind=kind)
+            )
     return plans
 
 
@@ -133,11 +226,14 @@ def install_skills(
     dry_run: bool = False,
     force: bool = False,
 ) -> list[LinkPlan]:
-    """Create the symlinks in *targets*. Returns the plan that was applied.
+    """Create the links in *targets*. Returns the plan that was applied.
 
-    Conflicts (a real directory, or a symlink pointing elsewhere) are never
+    On Windows a directory that cannot be symlinked (WinError 1314) is linked
+    with a directory junction instead, which needs no privilege.
+
+    Conflicts (a real directory, or a link pointing elsewhere) are never
     silently overwritten -- that would destroy skills this bridge does not own.
-    Pass ``force=True`` to replace symlinks; real directories are never removed.
+    Pass ``force=True`` to replace links; real directories are never removed.
     """
     skills = discover_skills(vault_root)
     plans = plan_links(skills, targets)
@@ -145,16 +241,20 @@ def install_skills(
     if dry_run:
         return plans
 
+    applied: list[LinkPlan] = []
     for plan in plans:
         if plan.action == "already-correct":
+            applied.append(plan)
             continue
         if plan.action == "conflict":
-            if not (force and plan.target.is_symlink()):
+            if not (force and _is_link(plan.target)):
+                applied.append(plan)
                 continue
-            plan.target.unlink()
+            _remove_link(plan.target)
         plan.target.parent.mkdir(parents=True, exist_ok=True)
-        plan.target.symlink_to(plan.source, target_is_directory=True)
-    return plans
+        kind = _create_link(plan.source, plan.target)
+        applied.append(replace(plan, link_kind=kind))
+    return applied
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -174,7 +274,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--force",
         action="store_true",
-        help="Replace conflicting symlinks (never dirs).",
+        help="Replace conflicting symlinks or junctions (never real dirs).",
     )
     return p
 
@@ -214,14 +314,21 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     for plan in plans:
-        print(f"{plan.action:16} {plan.target} -> {plan.source}")
+        if args.dry_run and plan.action == "create":
+            print(f"would create {plan.link_kind} {plan.target} -> {plan.source}")
+        elif plan.action == "create":
+            print(f"create {plan.link_kind} {plan.target} -> {plan.source}")
+        elif plan.link_kind:
+            print(f"{plan.action} ({plan.link_kind}) {plan.target} -> {plan.source}")
+        else:
+            print(f"{plan.action:16} {plan.target} -> {plan.source}")
 
     remaining = plan_links(discover_skills(Path(raw_vault)), targets)
     conflicts = [p for p in remaining if p.action == "conflict"]
     if conflicts:
         print(
             f"\n{len(conflicts)} conflict(s) remain. "
-            "Use --force for symlinks; inspect real files or directories.",
+            "Use --force for symlinks or junctions; inspect real files or directories.",
             file=sys.stderr,
         )
         raise SystemExit(1)
