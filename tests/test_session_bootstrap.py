@@ -202,3 +202,21 @@ def test_unexpected_error_never_breaks_the_session(monkeypatch, capsys):
 )
 def test_every_known_harness_has_facts(harness):
     assert session_bootstrap.HARNESS_FACTS[harness]
+
+
+def test_bootstrap_requires_six_section_ordered_final_brief(tmp_path):
+    vault = _make_vault(tmp_path / "vault")
+
+    text = _build(str(vault))
+
+    for marker in (
+        "6-section final brief",
+        "(1) Brief general",
+        "(2) Qué hiciste",
+        "(3) Qué no hiciste",
+        "(4) Qué te bloquea",
+        "(5) Qué falta por hacer",
+        "(6) Pasos recomendados",
+    ):
+        assert marker in text
+    assert len(text) <= MAX_BOOTSTRAP_CHARS

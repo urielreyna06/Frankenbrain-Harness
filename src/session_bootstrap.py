@@ -126,9 +126,11 @@ def build_bootstrap(
         f"- Classify each new task with {fbk} workload_router before execution; "
         "announce level, phases and model. For a Claude one-shot task, "
         "bin/fbk-work selects the model before the prompt.",
-        "- Close every task with the final report: what was done and how it was "
-        "verified; what is pending or blocked; what the operator must provide; "
-        "next steps.",
+        "- Close every task with the ordered 6-section final brief (never omit "
+        "a section): (1) Brief general; (2) Qué hiciste (with verified evidence); "
+        "(3) Qué no hiciste / not verified; (4) Qué te bloquea / needed from "
+        "operator (or none); (5) Qué falta por hacer (or none); (6) Pasos "
+        "recomendados.",
         "",
         "## Memory",
         "- Re-entry for FBK work, read-only and in this order:",

@@ -2,6 +2,11 @@
 
 All notable changes to the public **FrankenBrain Harness** distribution follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] — 2026-12-29
+
+### Harness Contract
+- Persisted the mandatory 6-section ordered closing brief (`Brief general`, `Qué hiciste`, `Qué no hiciste`, `Qué te bloquea`, `Qué falta por hacer`, `Pasos recomendados`) across every CLI consuming the harness via `AGENTS.md` and `src/session_bootstrap.py` (`SessionStart` hook).
+
 ## [1.1.0] — 2026-12-29
 
 ### Security & Privacy Hardening

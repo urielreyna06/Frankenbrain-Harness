@@ -141,9 +141,19 @@ low visual noise over decorative formatting:
 This is not a ban on formatting: code blocks, tables and headings remain welcome
 when they carry information or ease execution.
 
-At the end of each task, apply the operator's final-report decision in vault
-`00_System/decision-log.md` (entry 2026-09-26). The re-entry pointer is in
-`00_System/project-context.md`.
+At the end of each task, every CLI/harness consuming Frankenbrain must close
+with an ordered **6-section final brief** (vault `00_System/decision-log.md`,
+entries 2026-09-26 and 2026-12-29; scale length to task size, never omit a
+section or present partial work as closed):
+
+1. **Brief general** — executive summary of outcome and current verified state.
+2. **Qué hiciste** — verified work done with files, commits, and real command outputs.
+3. **Qué no hiciste** — out-of-scope, deferred, or unverified/not-run items.
+4. **Qué te bloquea** — active blockers, risks, or operator input needed (or "ninguno").
+5. **Qué falta por hacer** — concrete remaining work (or "nada pendiente").
+6. **Pasos recomendados** — prioritized, actionable next steps.
+
+The re-entry pointer is in `00_System/project-context.md`.
 
 ## Safety and scope (hard limits)
 
