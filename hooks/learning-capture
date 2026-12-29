@@ -33,7 +33,13 @@ case "$(uname -s 2>/dev/null)" in
         ;;
 esac
 if [[ ${#run[@]} -eq 0 ]]; then
-    py="$(command -v python3 || command -v python || true)"
+    if [[ -n "${FRANKENBRAIN_PYTHON:-}" && -x "$FRANKENBRAIN_PYTHON" ]]; then
+        py="$FRANKENBRAIN_PYTHON"
+    elif [[ -x "$CORE/.venv/bin/python" ]]; then
+        py="$CORE/.venv/bin/python"
+    else
+        py="$(command -v python3 || command -v python || true)"
+    fi
     [[ -n "$py" ]] || exit 0
     export PYTHONPATH="$CORE"
     run=("$py" -m src.learning_capture)

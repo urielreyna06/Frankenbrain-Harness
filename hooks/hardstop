@@ -69,6 +69,14 @@ case "$(uname -s 2>/dev/null)" in
         fi
         # PYTHONSAFEPATH keeps a project's own src/ package in the cwd from
         # shadowing the core's src.hardstop.
-        emit env PYTHONPATH="$core" PYTHONSAFEPATH=1 "${FRANKENBRAIN_PYTHON:-python3}" -P -m src.hardstop --harness "$harness"
+        py="${FRANKENBRAIN_PYTHON:-}"
+        if [[ -z "$py" ]]; then
+            if [[ -x "$core/.venv/bin/python" ]]; then
+                py="$core/.venv/bin/python"
+            else
+                py="python3"
+            fi
+        fi
+        emit env PYTHONPATH="$core" PYTHONSAFEPATH=1 "$py" -P -m src.hardstop --harness "$harness"
         ;;
 esac

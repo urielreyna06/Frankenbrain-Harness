@@ -113,3 +113,37 @@ def test_hardstop_allow_path_returns_empty_stdout_and_zero_exit():
     )
     assert proc.returncode == 0
     assert proc.stdout == ""
+
+
+def test_resolve_python_prefers_linux_venv(tmp_path, monkeypatch):
+    monkeypatch.delenv("FRANKENBRAIN_PYTHON", raising=False)
+    venv_py = tmp_path / ".venv/bin/python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_text("", encoding="utf-8")
+    assert codex_hook.resolve_python(tmp_path, windows=False) == str(venv_py)
+
+
+def test_resolve_python_prefers_windows_venv_then_localappdata(tmp_path, monkeypatch):
+    monkeypatch.delenv("FRANKENBRAIN_PYTHON", raising=False)
+    local_app = tmp_path / "local"
+    fallback_py = local_app / "frankenbrain/venv/Scripts/python.exe"
+    fallback_py.parent.mkdir(parents=True)
+    fallback_py.write_text("", encoding="utf-8")
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    assert codex_hook.resolve_python(tmp_path, windows=True) == str(fallback_py)
+
+    repo_py = tmp_path / ".venv/Scripts/python.exe"
+    repo_py.parent.mkdir(parents=True)
+    repo_py.write_text("", encoding="utf-8")
+    assert codex_hook.resolve_python(tmp_path, windows=True) == str(repo_py)
+
+
+def test_resolve_python_honors_env_override_and_fallback(tmp_path, monkeypatch):
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.delenv("FRANKENBRAIN_PYTHON", raising=False)
+    assert codex_hook.resolve_python(tmp_path, windows=False) == sys.executable
+
+    custom = tmp_path / "custom-python"
+    custom.write_text("", encoding="utf-8")
+    monkeypatch.setenv("FRANKENBRAIN_PYTHON", str(custom))
+    assert codex_hook.resolve_python(tmp_path, windows=False) == str(custom)

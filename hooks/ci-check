@@ -16,4 +16,12 @@ case "$(uname -s 2>/dev/null)" in
         exit 0
         ;;
 esac
-exec python3 "$(dirname "$0")/ci_check.py"
+ROOT="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -n "${FRANKENBRAIN_PYTHON:-}" && -x "$FRANKENBRAIN_PYTHON" ]]; then
+    PY="$FRANKENBRAIN_PYTHON"
+elif [[ -x "$ROOT/.venv/bin/python" ]]; then
+    PY="$ROOT/.venv/bin/python"
+else
+    PY="python3"
+fi
+exec "$PY" "$(dirname "$0")/ci_check.py"

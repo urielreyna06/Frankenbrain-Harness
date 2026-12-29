@@ -32,10 +32,11 @@ __pycache__/
 # Grafo derivado de graphify (regenerable con: graphify update .)
 graphify-out/
 
-# Salidas locales temporales y healthchecks de upstreams
+# Salidas locales temporales y healthchecks generados (upstreams y harvest)
 tmp/
 debug.log
 docs/healthchecks/upstreams/
+docs/healthchecks/harvest/
 
 # Config local de delegacion con rutas por maquina (solo .example se versiona)
 config/delegate.toml

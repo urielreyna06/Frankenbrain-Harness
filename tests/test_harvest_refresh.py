@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 from src import harvest_refresh as hr
+from src import lane_runner
 from src.harvest_ip_ledger import IP, load_ledger
 from src.harvest_manifest import Harvest, Piece, Source
 
@@ -281,3 +283,73 @@ def test_scheduled_ps1_runs_harvest_refresh():
     assert "src.harvest_refresh" in text
     assert "--fail-on-untriaged" in text
     assert "--sync-ledger" in text
+
+
+def test_harvest_refresh_default_output_is_gitignored_and_leaves_lane_clean(
+    tmp_path: Path,
+):
+    """Generated weekly harvest reports must not trigger lane_runner aborted-dirty-main."""
+    repo_root = Path(__file__).resolve().parents[1]
+    rel_out = hr.DEFAULT_OUT_DIR.relative_to(repo_root)
+
+    fake_repo = tmp_path / "repo"
+    fake_repo.mkdir()
+    (fake_repo / ".gitignore").write_text(
+        (repo_root / ".gitignore").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    subprocess.run(["git", "init", "-q", "-b", "master", str(fake_repo)], check=True)
+    subprocess.run(
+        ["git", "-C", str(fake_repo), "config", "user.name", "Test"], check=True
+    )
+    subprocess.run(
+        ["git", "-C", str(fake_repo), "config", "user.email", "t@example.com"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(fake_repo), "add", ".gitignore"], check=True)
+    subprocess.run(
+        ["git", "-C", str(fake_repo), "commit", "-q", "-m", "init"], check=True
+    )
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"schema_version": "1", "pieces": []}), encoding="utf-8"
+    )
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"schema_version": "1", "ips": []}), encoding="utf-8")
+
+    out_dir = fake_repo / rel_out
+    assert (
+        hr.main(
+            [
+                "--manifest",
+                str(manifest),
+                "--ledger",
+                str(ledger),
+                "--upstreams-dir",
+                str(tmp_path / "no-upstreams"),
+                "--out-dir",
+                str(out_dir),
+            ]
+        )
+        == 0
+    )
+    assert list(out_dir.glob("*.md")) and list(out_dir.glob("*.json"))
+
+    status = subprocess.run(
+        ["git", "-C", str(fake_repo), "status", "--porcelain", "--untracked-files=all"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert status == "", f"harvest output dirtied checkout: {status!r}"
+
+    state_dir = tmp_path / "state"
+    rc = lane_runner.run_lane(
+        "learning",
+        state_dir,
+        fake_repo,
+        quota=lambda: {"width": 1, "codex_status": "AVAILABLE"},
+    )
+    assert rc == 0
+    record = json.loads((state_dir / "lane.jsonl").read_text(encoding="utf-8"))
+    assert record["decision"] == "noop"

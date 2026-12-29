@@ -52,6 +52,28 @@ def core_path() -> Path:
     return core
 
 
+def resolve_python(core: Path, *, windows: bool | None = None) -> str:
+    """Prefer explicit FRANKENBRAIN_PYTHON, then core's OS venv, else sys.executable."""
+    configured = os.environ.get("FRANKENBRAIN_PYTHON")
+    if configured and Path(configured).is_file():
+        return configured
+    is_windows = os.name == "nt" if windows is None else windows
+    candidates: list[Path] = []
+    if is_windows:
+        candidates.append(core / ".venv/Scripts/python.exe")
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            candidates.append(
+                Path(local_app_data) / "frankenbrain/venv/Scripts/python.exe"
+            )
+    else:
+        candidates.append(core / ".venv/bin/python")
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+
 def python_env(core: Path) -> dict[str, str]:
     return {
         **os.environ,
@@ -63,8 +85,9 @@ def python_env(core: Path) -> dict[str, str]:
 
 
 def run_hardstop(core: Path, args: list[str]) -> None:
+    python = resolve_python(core)
     result = subprocess.run(
-        [sys.executable, "-P", "-m", "src.hardstop", "--harness", "codex", *args],
+        [python, "-P", "-m", "src.hardstop", "--harness", "codex", *args],
         input=sys.stdin.read(),
         text=True,
         capture_output=True,
@@ -88,7 +111,7 @@ def run_session_start(core: Path, args: list[str]) -> None:
     env = {
         **python_env(core),
         "FRANKENBRAIN_HARNESS": "codex",
-        "FRANKENBRAIN_PYTHON": sys.executable,
+        "FRANKENBRAIN_PYTHON": resolve_python(core),
     }
     result = subprocess.run(
         [bash, str(ROOT / "hooks/session-start"), *args],
@@ -103,8 +126,9 @@ def run_session_start(core: Path, args: list[str]) -> None:
 
 
 def run_ci_check(core: Path, args: list[str]) -> None:
+    python = resolve_python(core)
     result = subprocess.run(
-        [sys.executable, "-P", str(ROOT / "hooks/ci_check.py"), *args],
+        [python, "-P", str(ROOT / "hooks/ci_check.py"), *args],
         input=sys.stdin.read(),
         text=True,
         capture_output=True,
@@ -124,9 +148,10 @@ def run_learning_capture(core: Path, args: list[str]) -> None:
         os.environ.get("FBK_STATE_DIR", Path.home() / ".local/state/frankenbrain")
     )
     state.mkdir(parents=True, exist_ok=True)
+    python = resolve_python(core)
     with (state / "learning-capture.log").open("a", encoding="utf-8") as log:
         process = subprocess.Popen(
-            [sys.executable, "-P", "-m", "src.learning_capture", *args],
+            [python, "-P", "-m", "src.learning_capture", *args],
             stdin=subprocess.PIPE,
             stdout=log,
             stderr=subprocess.STDOUT,

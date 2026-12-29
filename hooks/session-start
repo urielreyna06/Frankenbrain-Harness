@@ -71,7 +71,13 @@ esac
 if [[ -n "${NATIVE_PYTHON:-}" ]]; then
     aug="$(printf '%s' "$out" | run_native_python src.learning_capture --augment-hook 2>/dev/null)"
 else
-    py="$(command -v python3 || command -v python || true)"
+    if [[ -n "${FRANKENBRAIN_PYTHON:-}" && -x "$FRANKENBRAIN_PYTHON" ]]; then
+        py="$FRANKENBRAIN_PYTHON"
+    elif [[ -x "$ROOT/.venv/bin/python" ]]; then
+        py="$ROOT/.venv/bin/python"
+    else
+        py="$(command -v python3 || command -v python || true)"
+    fi
     aug=""
     [[ -n "$py" ]] && aug="$(printf '%s' "$out" | PYTHONPATH="$ROOT" "$py" -m src.learning_capture --augment-hook 2>/dev/null)"
 fi
