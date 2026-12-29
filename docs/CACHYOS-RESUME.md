@@ -129,7 +129,13 @@ Instala sólo lo que vayas a usar:
 - **REA (reverse engineering, opcional):** `sudo pacman -S jdk-openjdk radare2 rizin` + `ghidra`/`jadx` (AUR/paquetes) y `npx rea-agents doctor`.
 - **Tablero `esbk-roadmap` y tareas programadas (equivalente a Task Scheduler de Windows):**
   - El tablero se sirve con `bin/fbk esbk_roadmap --port 8765` (o unidad `systemd --user` en `~/.config/systemd/user/fbk-esbk-roadmap.service`).
-  - Los jobs periódicos de Windows (`learning-collect`, `security-check`, `weekly-health`) se portan a `systemd --user` timers ejecutando `bin/fbk learn_collect --collect`, `bin/fbk learning_capture --promote-drafts`, `bin/fbk security_check` y `bin/fbk weekly_review --transcripts ~/.claude/projects --vault "$PWD/vault" --usage-log ~/.local/state/frankenbrain/usage.jsonl --lesson-store "$PWD/vault/10_Specs/arquitectura/lesson-memory.json"`.
+  - Los jobs periódicos de Windows se instalan como timers de `systemd --user` (mismos pasos, `src/scheduled_jobs.py`). Requiere `gh auth login`. Revisa primero con `--dry-run`:
+    ```bash
+    bin/fbk scheduled_jobs install --dry-run weekly-health learning-collect security-check
+    bin/fbk scheduled_jobs install weekly-health learning-collect security-check
+    systemctl --user list-timers 'fbk-*'
+    ```
+    `weekly-health` ya incluye la vigilancia de upstreams. Para que corran sin sesión abierta: `loginctl enable-linger "$USER"`.
 
 ## Conflictos dual-OS resueltos en el repo
 

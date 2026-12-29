@@ -1,4 +1,673 @@
 {
   "schema_version": "1",
-  "pieces": []
+  "pieces": [
+    {
+      "id": "ollama",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/ollama/ollama",
+        "pin": "0.40.19",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "everything-claude-code",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/affaan-m/ECC",
+        "pin": "2.2.3 (sha=90606c8315ee09cafc303515c5f33024db6b9882)",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "context-mode",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/mksglu/context-mode",
+        "pin": "2.2.4",
+        "license": "NOASSERTION"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "superpowers",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/obra/superpowers",
+        "pin": "7.0.2 (sha=22f0b463)",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "pytest",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/pytest-dev/pytest",
+        "pin": "9.0.3",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "black",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/psf/black",
+        "pin": "26.5.1",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "hermes-agent",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/NousResearch/hermes-agent",
+        "pin": "8b09a9d",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "karpathy-skills",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/multica-ai/andrej-karpathy-skills",
+        "pin": "2c60614",
+        "license": null
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "orca",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/stablyai/orca",
+        "pin": "1.4.327",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "spec-kit",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/github/spec-kit",
+        "pin": "1.2.3 (sha=67e0f729)",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "graphifyy",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Graphify-Labs/graphify",
+        "pin": "0.9.95 (sha=92741d16)",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "rea",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/morluto/rea",
+        "pin": "rea-agents-6.7.0",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "playwright-cli",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/microsoft/playwright-cli",
+        "pin": "0.1.22 (sha=b1a5903c)",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "opencode",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/anomalyco/opencode",
+        "pin": "v1.18.32",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "firstmate",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/kunchenguid/firstmate",
+        "pin": "d22640f4",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "agentic-awesome-skills",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/sickn33/agentic-awesome-skills",
+        "pin": "6844ad2b",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "agency-agents",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/msitarzewski/agency-agents",
+        "pin": "b37b5bb3",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "autoharness",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/tigerless-labs/autoharness",
+        "pin": "c0aef3f2",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "claude-mem",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/thedotmack/claude-mem",
+        "pin": "v15.0.2 (sha=70aa4004)",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "openbao",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/openbao/openbao",
+        "pin": "9152d102",
+        "license": "MPL-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "openbao-server",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/openbao/openbao",
+        "pin": "v2.7.3 (sha=9152d102)",
+        "license": "MPL-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "tracely-ai",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Jwuthri/Tracely-ai",
+        "pin": "8afc8e57",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "tracely-sdk",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Jwuthri/Tracely-ai",
+        "pin": "8afc8e57",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "tracely-platform",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Jwuthri/Tracely-ai",
+        "pin": "8afc8e57",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "tracely-fail-to-pass-case",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Jwuthri/Tracely-ai",
+        "pin": "8afc8e57",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "tracely-failure-signature",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Jwuthri/Tracely-ai",
+        "pin": "8afc8e57",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "tracely-no-coverage-and-calibration",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Jwuthri/Tracely-ai",
+        "pin": "8afc8e57",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "tracely-redaction-and-traps",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Jwuthri/Tracely-ai",
+        "pin": "8afc8e57",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "browser-use",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/browser-use/browser-use",
+        "pin": "456ff150afb8fd09fc32db1a0d4d64bd85c505cd",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "patchright",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Kaliiiiiiiiii-Vinyzu/patchright",
+        "pin": "521ad98adbb35e09c135864058428b117bf47be8",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "anydoc",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/firecrawl/anydoc",
+        "pin": "6feb6c2aedd69b97fa8af112ffeb187dcf79986e",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "awesome-harness-engineering",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/ai-boost/awesome-harness-engineering",
+        "pin": "957fac3b30e15798adeade1f3ecdf50f55f4cc2f",
+        "license": "CC0-1.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "openviking",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/volcengine/OpenViking",
+        "pin": "1e21e5396eeef334c29b5c31035a93668b84f8df",
+        "license": "AGPL-3.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "cognee",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/topoteretes/cognee",
+        "pin": "f63e43e4bc7df671ed3ca32a3dc4cdec616fb805",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "beads",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/gastownhall/beads",
+        "pin": "3b9e9716641a3bae730c436c1f7114cd63376694",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false,
+      "verdict": "Skip",
+      "verdict_source": "core review"
+    },
+    {
+      "id": "impeccable",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/pbakaus/impeccable",
+        "pin": "89dd7ea1627fa5a68fc528212293fa9e46ee8972",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "taste-skill",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/Leonxlnx/taste-skill",
+        "pin": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "jev-ultrafast",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/browser-use/jev-ultrafast",
+        "pin": "cf3c406f0fc4becff8986ed4d4d37b7b9f102e45",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "switchyard",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/NVIDIA-NeMo/Switchyard",
+        "pin": "435d3b9ac928db77f88c36e85c170ed6b15856a6",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "evo",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/evo-hq/evo",
+        "pin": "ef9d8695b04a65e1aa958c94a987cbb0f2b6296f",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "projectatlas",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/styler-ai/ProjectAtlas",
+        "pin": "f96e484c4bea1dcff1b777a2d3d2ee7e0b8db471",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "rust-anything",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/erkamyaman/rust-anything",
+        "pin": "dc4c36dec6c1c18d4f8174df5dc2d1d12a286bfc",
+        "license": "MIT OR Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "skylos",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/duriantaco/skylos",
+        "pin": "bb1ee6a8631adbb71e10e6d24218bc1541ff2ff7",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "anthropic-cybersecurity-skills",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/mukul975/Anthropic-Cybersecurity-Skills",
+        "pin": "54a798831d2266a3ca61ce68a7acb80b81160d57",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "diagram-design",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/cathrynlavery/diagram-design",
+        "pin": "2.6 (sha=1f70cfad090dfd6807d4602c37fac10d5a6442b2)",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "modern-web-guidance-src",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/GoogleChrome/modern-web-guidance-src",
+        "pin": "f5f5ea4e2fad1374b52fad2a70ef81ee0133b9c0",
+        "license": "Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "ui-ux-pro-max-skill",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+        "pin": "968fb3156775cd86f2b2be8652fa25971b9ecacd",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "fast-anything",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/EL4CTEO/fast-anything",
+        "pin": "v1.6.0",
+        "license": "MIT / Apache-2.0"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "humanizer",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/blader/humanizer",
+        "pin": "5.0.0 (sha=a7d8ee075f06e624024beac0d4485b179a5e16ab)",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    },
+    {
+      "id": "security-audit",
+      "kind": "reference",
+      "source": {
+        "repo": "github.com/cloudflare/security-audit-skill",
+        "pin": "sha=b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6 (sha=b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6)",
+        "license": "MIT"
+      },
+      "harvest": {
+        "status": "watched"
+      },
+      "provenance_gap": false
+    }
+  ]
 }

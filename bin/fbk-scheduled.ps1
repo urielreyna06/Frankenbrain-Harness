@@ -4,8 +4,9 @@
 # and never repairs, commits, pushes or deletes; bounded repair runs in the unattended LLM lane (FBK lane-repair, D111).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File bin\fbk-scheduled.ps1 <job>
-#   jobs: weekly-health | pc-health | learning-collect | security-check
-param([Parameter(Mandatory = $true)][ValidateSet('weekly-health', 'pc-health', 'learning-collect', 'security-check')][string]$Job)
+#   jobs: weekly-health | upstream-watch | pc-health | learning-collect | security-check
+# Linux twin: src/scheduled_jobs.py (steps kept equal by tests/test_scheduled_jobs.py).
+param([Parameter(Mandatory = $true)][ValidateSet('weekly-health', 'upstream-watch', 'pc-health', 'learning-collect', 'security-check')][string]$Job)
 
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -35,6 +36,11 @@ $steps = switch ($Job) {
             @{ name = 'harvest_refresh (D012)'; args = @('-m', 'src.harvest_refresh', '--fail-on-untriaged', '--sync-ledger') },
             @{ name = 'local_draft_measure (D061)'; args = @('-m', 'src.local_draft_measure', '--commits', '8', '--skip-if-unreachable', '--out', (Join-Path $reports "local-draft-measure-$date.json")) },
             @{ name = 'weekly_review (B5)'; args = $weeklyArgs }
+        ) }
+    # Read-only for the repo: no --sync-ledger, so a clone stays clean and can pull.
+    'upstream-watch' { @(
+            @{ name = 'upstream_prepare'; args = @('-m', 'src.upstream_prepare') },
+            @{ name = 'harvest_refresh'; args = @('-m', 'src.harvest_refresh', '--fail-on-untriaged') }
         ) }
     'pc-health' { @(
             @{ name = 'pc_health_audit'; args = @('-m', 'src.pc_health_audit', '--summarize', '--model', 'qwen3:1.7b', '--out', (Join-Path $reports "pc-health-$date.md")) }

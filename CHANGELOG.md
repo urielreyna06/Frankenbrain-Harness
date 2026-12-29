@@ -2,6 +2,17 @@
 
 All notable changes to the public **FrankenBrain Harness** distribution follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Upstream Watch
+- Added `src/scheduled_jobs.py`: runs the scheduled jobs on Linux and installs them as `systemd --user` timers or Windows tasks. The default `upstream-watch` job is read-only.
+- The public `harvest-manifest.json` now lists the watched public upstreams, so each clone can check them on its own.
+- `src.upstream_prepare` writes a short `<date>-resumen.md` and exits 3 when no upstream answers (for example, without `gh auth login`).
+
+### Fixed
+- `tests/test_vault_template.py` failed in the full suite since 1.1.0 because it rejected the starter `decision-log.md`.
+- `.gitignore` now covers `config/orchestration-preauth.json`.
+
 ## [1.1.1] — 2026-12-29
 
 ### Harness Contract

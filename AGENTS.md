@@ -260,7 +260,9 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   (hidden window, exit code preserved; `powershell -WindowStyle Hidden` still
   flashes a console). Delays of 0/60/120/180/240/300 s stagger catch-up runs
   after resume from sleep. Task scripts start in System32, so each must
-  `Set-Location` to the repo root (`bin/fbk-harness-sync-auto.ps1`).
+  `Set-Location` to the repo root (`bin/fbk-harness-sync-auto.ps1`). Linux
+  runs the same steps from `systemd --user` timers:
+  `bin/fbk scheduled_jobs install` (`src/scheduled_jobs.py`).
 - **`fbk quota`** (`src/quota_status.py`) — check it before delegating. Muse
   "SIN DATOS" is not a block; Antigravity is a local estimate only.
   `fbk quota --width` gives the parallel width `min(resources, quota)`; never

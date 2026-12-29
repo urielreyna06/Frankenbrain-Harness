@@ -10,7 +10,6 @@ TEMPLATE = Path(__file__).parents[1] / "templates" / "vault"
 LOCKED_TOP_LEVEL = {"00_System", "10_Specs", "20_Checkpoints", "30_Skills"}
 
 PERSONAL_MEMORY = {
-    "00_System/decision-log.md",
     "00_System/backlog.md",
     "00_System/session-pack.md",
     "00_System/project-context.md",
@@ -32,6 +31,11 @@ def test_every_locked_folder_has_a_readme():
 def test_template_contains_no_personal_memory():
     for relative in PERSONAL_MEMORY:
         assert not (TEMPLATE / relative).exists(), f"personal memory leaked: {relative}"
+
+
+def test_template_decision_log_is_an_empty_starter():
+    text = (TEMPLATE / "00_System/decision-log.md").read_text(encoding="utf-8")
+    assert "### " not in text, "personal decisions leaked"
 
 
 def test_template_has_no_dated_checkpoints():

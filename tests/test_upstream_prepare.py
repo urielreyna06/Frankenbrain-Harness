@@ -249,7 +249,11 @@ def test_report_rewrite_same_day_is_idempotent(tmp_path):
     args = ["--manifest", str(manifest), "--out", str(out)]
     assert up.main(args, fetch=gh, today=TODAY) == 0
     assert up.main(args, fetch=gh, today=TODAY) == 0
-    assert sorted(p.name for p in out.iterdir()) == [f"{TODAY}.json", f"{TODAY}.md"]
+    assert sorted(p.name for p in out.iterdir()) == [
+        f"{TODAY}-resumen.md",
+        f"{TODAY}.json",
+        f"{TODAY}.md",
+    ]
     data = json.loads((out / f"{TODAY}.json").read_text(encoding="utf-8"))
     assert data["counts"] == {"sin cambios": 1}
     md = (out / f"{TODAY}.md").read_text(encoding="utf-8")
@@ -311,3 +315,38 @@ def test_real_fetcher_parses_json_and_reports_failures(monkeypatch):
     assert up.gh_fetch("ok") == ({"a": 1}, None)
     assert up.gh_fetch("bad") == (None, "HTTP 404")
     assert calls[0][0] == ["gh", "api", "ok"] and calls[0][1]["timeout"]
+
+
+def test_all_failed_exits_3_so_a_missing_login_is_visible(tmp_path):
+    manifest = tmp_path / "m.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "pieces": [
+                    {"id": "x", "source": {"repo": "github.com/a/b", "pin": "1.0"}}
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    argv = ["--manifest", str(manifest), "--out", str(tmp_path)]
+    code = up.main(argv, fetch=lambda path: (None, "no auth"), today="2026-01-05")
+    assert code == 3
+
+
+def test_nothing_to_check_is_an_error(tmp_path):
+    manifest = write_manifest(tmp_path, [piece("pytest", "o/r", "9.0.3")])
+    argv = ["--manifest", str(manifest), "--out", str(tmp_path / "o")]
+    assert up.main(argv + ["--only", "typo"], fetch=FakeGh({}), today=TODAY) == 2
+    manifest.write_text('{"pieces": []}', encoding="utf-8")
+    assert up.main(argv, fetch=FakeGh({}), today=TODAY) == 2
+
+
+def test_summary_lists_only_what_moved():
+    base = {"repo": "a/b", "current": "1", "latest": "2", "flags": []}
+    items = [
+        {**base, "id": "moved", "verdict": "lista"},
+        {**base, "id": "same", "verdict": "sin cambios"},
+    ]
+    text = up.render_summary({"date": "d", "counts": {"lista": 1}, "items": items})
+    assert "moved" in text and "same" not in text

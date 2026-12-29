@@ -490,6 +490,34 @@ def render_markdown(report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_summary(report: dict) -> str:
+    """Short digest: only the pieces that moved or failed, no upstream text."""
+    counts = ", ".join(f"{v}: {n}" for v, n in report["counts"].items())
+    lines = [
+        f"# Upstreams {report['date']}",
+        "",
+        f"Resumen: {counts or 'sin piezas'}",
+        "",
+        "| pieza | repo | actual | ultima | veredicto | flags |",
+        "|---|---|---|---|---|---|",
+    ]
+    for i in report["items"]:
+        if i["verdict"] in ("sin cambios", "ignorada"):
+            continue
+        flags = ", ".join(f["flag"] for f in i["flags"]) or "-"
+        lines.append(
+            f"| {i['id']} | {i['repo']} | {i.get('current') or '-'} "
+            f"| {i.get('latest') or '-'} | {i['verdict']} | {flags} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def all_failed(report: dict) -> bool:
+    """True when pieces were checked and every one ended in ``error``."""
+    checked = [i for i in report["items"] if i["verdict"] != "ignorada"]
+    return bool(checked) and all(i["verdict"] == "error" for i in checked)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Prepare upstream update proposals.")
     parser.add_argument("--json", action="store_true", help="Print the JSON report.")
@@ -522,6 +550,9 @@ def main(
         return 2
     if args.only:
         pieces = [p for p in pieces if p["id"] in set(args.only)]
+    if not pieces:
+        print("ninguna pieza que revisar: manifest vacio o --only", file=sys.stderr)
+        return 2
     today = today or datetime.now().strftime("%Y-%m-%d")
     report = build_report(pieces, fetch or gh_fetch, today)
     out = args.out or OUT_DIR
@@ -530,6 +561,7 @@ def main(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     (out / f"{today}.md").write_text(render_markdown(report), encoding="utf-8")
+    (out / f"{today}-resumen.md").write_text(render_summary(report), encoding="utf-8")
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
@@ -538,6 +570,9 @@ def main(
             + ", ".join(f"{v}: {n}" for v, n in report["counts"].items())
         )
         print(f"informe: {out / (today + '.md')}")
+    if all_failed(report):
+        print("ningun upstream respondio: revisa `gh auth status`", file=sys.stderr)
+        return 3
     return 0
 
 

@@ -128,7 +128,19 @@ On Windows PowerShell:
 
 Creating symlinks on Windows requires **Developer Mode** enabled in Windows Settings or running inside an **Administrator PowerShell** session (otherwise Windows raises `WinError 1314`). On Linux, `./bootstrap.sh` already runs both `src.skills_install` and `src.agents_install`.
 
-## 6. Verify
+## 6. Watch Upstream Repositories (Optional)
+
+Your clone can check the upstream projects by itself every Monday, without waiting for a new harness release. The job reads public GitHub data (it needs `gh auth login`), writes gitignored reports to `docs/healthchecks/`, and never installs, commits, or changes tracked files.
+
+```bash
+bin/fbk scheduled_jobs install --dry-run   # preview
+bin/fbk scheduled_jobs install             # Linux: systemd --user; Windows: Task Scheduler
+bin/fbk scheduled_jobs run upstream-watch  # run once now
+```
+
+On Windows use `fbk` instead of `bin/fbk`. Read `docs/healthchecks/upstreams/<date>-resumen.md` first: `lista` has no risk flags, `revisar` needs review, and `detenida` must not be applied without a decision.
+
+## 7. Verify
 
 Run the local CI fast gate:
 
