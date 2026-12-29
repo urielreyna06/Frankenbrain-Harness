@@ -15,6 +15,8 @@ All notable changes to the public **FrankenBrain Harness** distribution follow [
 - Fresh clones no longer show the `bin/*.cmd` files as modified, which could have aborted a later `git pull`.
 - `src/lane_runner.py` required the Windows variable `SYSTEMROOT` and always aborted on Linux.
 - `src/rea_windows.py` now rejects a config when the new section would land inside a multiline string.
+- `src/upstream_apply.py` can apply plugin updates again: it accepts pins with a sha suffix and reads the version from the current `claude plugin list` format.
+- `src/quota_status.py` no longer shows Muse as blocked when it has not been used yet, and `src/delegate_run.py` can start parallel stages of one item on Windows.
 
 ## [1.1.1] — 2026-12-29
 

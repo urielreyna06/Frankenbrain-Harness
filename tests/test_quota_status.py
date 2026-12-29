@@ -6,6 +6,8 @@ import json
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from src import quota_status as qs
 
 FAKE_EMAIL = "someone@example.invalid"
@@ -236,9 +238,12 @@ def _muse_no_data(payload: dict) -> None:
     }
 
 
-def test_muse_no_data_is_not_blocked_and_goes_last() -> None:
+@pytest.mark.parametrize("kind", ["usage-unavailable", "usage-not-reported"])
+def test_muse_no_data_is_not_blocked_and_goes_last(kind: str) -> None:
     payload = _orca_payload()
     _muse_no_data(payload)
+    muse = payload["result"]["rateLimits"]["muse"]
+    muse["usageMetadata"]["failureKind"] = kind
     rows = {r["agent"]: r for r in qs.collect_orca_quotas(_runner(payload))}
     assert rows["muse"]["status"] == "NO_DATA"
     assert rows["muse"]["note"] == qs.NO_DATA_NOTE

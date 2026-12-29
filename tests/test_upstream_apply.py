@@ -850,3 +850,37 @@ def test_redact_secrets_extended_patterns():
         "k-999",
     ):
         assert leaked not in redacted
+
+
+def test_pin_with_sha_suffix_is_accepted_and_nothing_else(tmp_path, capsys):
+    """``upstream_prepare`` writes ``7.0.2 (sha=...)``; it was always refused."""
+    item = _item()
+    item["pin"] = "1.0.0 (sha=22f0b463)"
+    pin = parse_pin(item["pin"])
+    item["proposal"] = proposal("graphifyy", pin, "1.1.0", "o/r", TODAY)
+    assert ua._refusal(item, False, TODAY) is None
+    for bad in ("1.0.0 (sha=22f0b463) x", "1.0.0 (sha=;calc)", "1.0.0 --force"):
+        assert "campo pin" in ua._refusal({**item, "pin": bad}, False, TODAY)
+
+
+def test_plugin_list_with_version_on_the_next_line():
+    listing = (
+        "Installed plugins:\n\n  > context-mode@context-mode\n    Version: 2.2.4\n"
+        "    Scope: user\n\n  > superpowers@superpowers-marketplace\n"
+        "    Version: 7.0.2\n    Status: enabled\n"
+    )
+    assert ua._extract_item_version(listing, "superpowers") == "7.0.2"
+    assert ua._version_matches(listing, "context-mode", "2.2.4")
+    assert not ua._version_matches(listing, "superpowers", "2.2.4")
+    assert ua._extract_item_version(listing, "ecc") == ""
+
+
+def test_plugin_list_never_returns_the_version_of_another_plugin():
+    other = "  > elements@superpowers-marketplace\n    Version: 1.0.0\n"
+    lab = "  > superpowers-lab@other\n    Version: 3.0.0\n"
+    mine = "  > superpowers@superpowers-marketplace\n    Version: 7.0.2\n"
+    assert ua._extract_item_version(other + lab + mine, "superpowers") == "7.0.2"
+    for listing in (other, other + lab):
+        assert ua._extract_item_version(listing, "superpowers") == ""
+        assert not ua._version_matches(listing, "superpowers", "1.0.0")
+    assert ua._extract_item_version(mine + mine, "superpowers") == ""

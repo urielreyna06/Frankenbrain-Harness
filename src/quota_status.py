@@ -43,7 +43,9 @@ AGY_NOTE = (
     "shown are a local estimate. Check the Antigravity IDE for the server-side %."
 )
 NO_DATA_NOTE = "sin uso en esta ventana; aparece tras el primer uso"
-NO_DATA_RE = re.compile(r"usage-unavailable|server_sent_no_usage", re.IGNORECASE)
+NO_DATA_RE = re.compile(
+    r"usage-unavailable|usage-not-reported|server_sent_no_usage", re.IGNORECASE
+)
 QUOTA_ERROR_RE = re.compile(r"rate_limit|quota_exceeded", re.IGNORECASE)
 
 Runner = Callable[[list[str]], tuple[int, str]]

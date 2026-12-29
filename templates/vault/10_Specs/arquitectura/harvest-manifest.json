@@ -45,7 +45,7 @@
       "kind": "reference",
       "source": {
         "repo": "github.com/obra/superpowers",
-        "pin": "7.0.2 (sha=22f0b463)",
+        "pin": "7.1.0 (sha=522986da)",
         "license": "MIT"
       },
       "harvest": {

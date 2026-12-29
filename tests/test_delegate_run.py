@@ -854,3 +854,15 @@ def test_real_capture_preserves_binary_utf8_and_stdin(text_mode):
     expected = "hello\n\ufffd" if text_mode else raw
     assert done.returncode == 0
     assert done.stdout == done.stderr == expected
+
+
+def test_extended_length_form_is_not_a_redirection(tmp_path, monkeypatch):
+    """Windows returns it while a parallel delegate creates the directory."""
+    repo = Path("A:/repo") if os.name == "nt" else tmp_path
+    target = repo / "runs" / "x.md"
+    seen = {"to": "\\\\?\\" + str(target) if os.name == "nt" else str(target)}
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: Path(seen["to"]))
+    assert runner._confined(repo, target) == target
+    seen["to"] = str(repo / "elsewhere.md")
+    with pytest.raises(ValueError, match="path_redirected"):
+        runner._confined(repo, target)

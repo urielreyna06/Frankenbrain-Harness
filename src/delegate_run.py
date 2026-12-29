@@ -137,7 +137,10 @@ def _confined(repo: Path, path: Path) -> Path:
         raise ValueError("path_outside_repo")
     if any(":" in part for part in candidate.relative_to(repo).parts):
         raise ValueError("invalid_path")
-    if candidate.resolve() != candidate:
+    # Windows answers with the \\?\ form of the same drive path while another
+    # delegate is creating the directory; that is not a redirection.
+    resolved = re.sub(r"^\\\\\?\\(?=[A-Za-z]:)", "", str(candidate.resolve()))
+    if Path(resolved) != candidate:
         raise ValueError("path_redirected")
     return candidate
 

@@ -76,7 +76,7 @@ Full verbatim rules live in [SIX-PHASE-DETAIL.md](SIX-PHASE-DETAIL.md) and [DELE
 esearch agent, general agent). Before launching reviewers, report count, model, and expected time and wait for approval; never silently absorb a failed delegated role.
 - **Universal execution safety:** Diff review and unit review never execute target code. Any target-controlled build/test/process requires an OS-enforced sandbox (no external network, empty allowlisted env, read-only target/toolchain, writes limited to agent scratch/, strict CPU/RAM/time limits). Set offline flags before any toolchain command (GOTOOLCHAIN=local GOPROXY=off, 
 pm_config_offline=true, CARGO_NET_OFFLINE=true, PIP_NO_INDEX=1). Never probe live endpoints or spend paid API quota; use dummy principals/secrets.
-- **Six-phase setup, write isolation & planning** (applies only in six-phase mode): output dir outside target (~/security-audit-skill/<repo>/run-<N>), parent-only shared files, per-agent scratch/ vs parent-promoted rtifacts/ (no-follow Promotion procedure), deterministic coverage ledger, prior-run carryover, profiles (quick / standard / deep), and strict critic/verifier budget reserves.
+- **Six-phase setup, write isolation & planning** (applies only in six-phase mode): output dir outside target (~/security-audit-skill/<repo>/run-<N>), parent-only shared files, per-agent scratch/ vs parent-promoted artifacts/ (no-follow Promotion procedure), deterministic coverage ledger, prior-run carryover, profiles (quick / standard / deep), and strict critic/verifier budget reserves.
 
 ## Core principles
 

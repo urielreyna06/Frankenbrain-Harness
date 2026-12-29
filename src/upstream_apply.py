@@ -64,7 +64,7 @@ ALLOWED_EXES = frozenset(
 )
 ALLOWED_PYTHON_MODULES = frozenset({"pip", "pytest", "black", "src.local_ci"})
 SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
-SAFE_PIN_RE = re.compile(r"^[A-Za-z0-9._:/@=+-]{1,128}$")
+SAFE_PIN_RE = re.compile(r"^[A-Za-z0-9._:/@=+-]{1,128}(?: \(sha=[0-9a-f]{7,40}\))?$")
 SAFE_REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 SECRET_PATTERNS = (
     (re.compile(r"(https?://)([^/\s:@]+:[^/\s@]+@)"), r"\1***@"),
@@ -123,8 +123,34 @@ def _item_tokens(item_id: str) -> set[str]:
     return {needle, needle.replace("_", "-"), needle.replace("-", "_")}
 
 
+_PLUGIN_RE = re.compile(r"(?:\S+\s+)?([\w.-]+)@[\w.-]+")
+
+
+def _plugin_versions(out: str, item_id: str) -> list[str] | None:
+    """Versions of the plugin named exactly *item_id* in ``claude plugin list``.
+
+    The version is on the line after ``name@marketplace``. ``None`` means the
+    output is not such a listing.
+    """
+    found = None
+    name = None
+    for raw in out.splitlines():
+        line = raw.strip()
+        if line.startswith("Version:") and name is not None:
+            found = found or []
+            if name in _item_tokens(item_id):
+                found.append(line.removeprefix("Version:").strip())
+        plugin = _PLUGIN_RE.fullmatch(line)
+        name = plugin.group(1).lower() if plugin else None
+    return found
+
+
 def _extract_item_version(out: str, item_id: str) -> str:
     """Extract version for item_id from command output (avoid grabbing another plugin's version)."""
+    plugins = _plugin_versions(out, item_id)
+    if plugins is not None:
+        parsed = parse_version(plugins[0]) if len(plugins) == 1 else None
+        return fmt_version(parsed) if parsed else ""
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
     if len(lines) > 1:
         tokens = _item_tokens(item_id)
@@ -155,6 +181,9 @@ def _version_matches(out: str, item_id: str, expected: str) -> bool:
     if not expected:
         return False
     expected = str(expected).strip()
+    plugins = _plugin_versions(out, item_id)
+    if plugins is not None:
+        return len(plugins) == 1 and expected in _full_version_tokens(plugins[0])
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
     if len(lines) <= 1:
         return expected in _full_version_tokens(out)
