@@ -1,0 +1,41 @@
+{
+  "name": "frankenbrain",
+  "owner": {
+    "name": "urielreyna06"
+  },
+  "metadata": {
+    "description": "Frankenbrain workspace plugin"
+  },
+  "plugins": [
+    {
+      "name": "frankenbrain",
+      "source": "./",
+      "description": "Frankenbrain workspace plugin: Obsidian vault bridges, skills, agents, and a verified bootstrap for the memory layer",
+      "version": "1.1.0",
+      "author": {
+        "name": "urielreyna06"
+      },
+      "repository": "https://github.com/urielreyna06/Frankenbrain-Harness",
+      "keywords": [
+        "skills",
+        "agents",
+        "vault",
+        "obsidian",
+        "memory",
+        "workflow",
+        "bridges"
+      ],
+      "category": "workflow",
+      "tags": [
+        "skills",
+        "agents",
+        "vault",
+        "obsidian",
+        "memory",
+        "workflow",
+        "bridges"
+      ],
+      "strict": false
+    }
+  ]
+}

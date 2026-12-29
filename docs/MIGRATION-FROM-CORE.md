@@ -147,7 +147,7 @@ export VAULT_ROOT="$PWD/vault"
 ./bootstrap.sh
 ```
 
-### 3d. Re-link all 29 skills
+### 3d. Re-link all 33 skills
 
 Preview first, then apply:
 

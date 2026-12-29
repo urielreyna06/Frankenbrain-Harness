@@ -17,8 +17,8 @@ frontmatter that must match its document type, and every `[[link]]` must
 resolve. This skill is the read-only audit workflow for that layer. It never
 writes or rewrites notes — it reports, and the operator decides.
 
-**Vault root:** `/mnt/a/dev/frankenbrain/vault` (integrated monorepo).
-**Run from:** `/mnt/a/dev/frankenbrain`, as `python -m src.<module>`.
+**Vault root:** `./vault` inside your repository checkout (resolved via `.frankenbrain/frankenbrain-workspace.yaml` or `VAULT_ROOT`).
+**Run from:** the repository root, as `python -m src.<module>`.
 
 ## When to use this
 
@@ -34,7 +34,7 @@ Run both tools and read their output. Agent claims are not evidence (SOUL P6).
 ### 1. Frontmatter schema
 
 ```bash
-python -m src.frontmatter_schema --vault /mnt/a/dev/frankenbrain/vault
+python -m src.frontmatter_schema --vault ./vault
 ```
 
 Exit code `0` means the vault is structurally sound: no new parse failures and
@@ -57,7 +57,7 @@ Exit code `1` is blocking: fix the new failures before committing.
 ### 2. Broken links
 
 ```bash
-python -m src.vault_links --vault /mnt/a/dev/frankenbrain/vault
+python -m src.vault_links --vault ./vault
 ```
 
 Every `[[wikilink]]` must resolve to a real note. A broken link is a dangling

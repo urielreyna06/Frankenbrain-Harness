@@ -130,3 +130,27 @@ def test_prompt_hook_output_encodes_in_cp1252(capsys, monkeypatch):
         out = capsys.readouterr().out
         assert "Orquesta" in out
         out.encode("cp1252")
+
+
+def test_preauth_example_template_defaults_safe_and_activates_cleanly(
+    monkeypatch, tmp_path
+):
+    example = (
+        Path(__file__).resolve().parents[1]
+        / "config"
+        / "orchestration-preauth.example.json"
+    )
+    data = json.loads(example.read_text(encoding="utf-8"))
+    assert data["directive"] is False
+    assert data["preauthorized_levels"] == []
+
+    monkeypatch.setattr(workload_hook, "PREAUTH_PATH", example)
+    assert workload_hook._preauthorized_levels() == frozenset()
+
+    enabled = tmp_path / "orchestration-preauth.json"
+    enabled.write_text(
+        json.dumps({**data, "directive": True, "preauthorized_levels": ["moderado"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(workload_hook, "PREAUTH_PATH", enabled)
+    assert workload_hook._preauthorized_levels() == frozenset({"moderado"})

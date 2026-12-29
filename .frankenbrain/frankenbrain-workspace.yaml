@@ -1,0 +1,25 @@
+schema_version: 1
+workspace_id: frankenbrain
+
+repos:
+  core:
+    name: frankenbrain-harness
+    git_remote: https://github.com/urielreyna06/Frankenbrain-Harness.git
+    local_path: .
+
+  vault:
+    name: frankenbrain-vault
+    # The vault is tracked in this monorepo. Override with VAULT_ROOT when
+    # operating on a separate local vault for a specific session.
+    local_path: vault
+
+defaults:
+  runtime: ollama
+  model: ""
+  telemetry:
+    backend: file
+    # Single configured destination (M06/TD14), resolved against the vault:
+    # <vault>/.frankenbrain/telemetry.jsonl. This is the one channel every
+    # writer (kaizen_session_runner, mi_orquestador, navi_query, ollama_bridge)
+    # uses; the descriptor is the source of truth for it.
+    path: .frankenbrain/telemetry.jsonl

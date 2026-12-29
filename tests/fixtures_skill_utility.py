@@ -61,7 +61,7 @@ SYSTEMATIC_DEBUGGING_FIRE = {
     "actor": {"runtime": "claude-code", "agent": None, "model": None},
     "project": "frankenbrain",
     "event_type": "skill_fire",
-    "payload": {"skill": "systematic-debugging", "cwd": "/home/hambu"},
+    "payload": {"skill": "systematic-debugging", "cwd": "/home/example"},
     "result": {"status": "unknown"},
 }
 

@@ -267,7 +267,7 @@ class TestVersionAtFire:
                 "kind": "plugin",
                 "source": {"repo": "x", "pin": "6.3.0", "license": "MIT"},
                 "harvest": {
-                    "local_path": "home/hambu/.claude/plugins/cache/superpowers",
+                    "local_path": "home/example/.claude/plugins/cache/superpowers",
                     "base_path": None,
                     "base_commit": None,
                     "adopted": None,
@@ -305,7 +305,7 @@ class TestVersionAtFire:
                 "kind": "plugin",
                 "source": {"repo": "x", "pin": "6.3.0", "license": "MIT"},
                 "harvest": {
-                    "local_path": "home/hambu/.claude/plugins/cache/superpowers",
+                    "local_path": "home/example/.claude/plugins/cache/superpowers",
                     "base_path": None,
                     "base_commit": None,
                     "adopted": None,

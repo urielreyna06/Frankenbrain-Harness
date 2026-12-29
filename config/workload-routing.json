@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "levels": {
+    "trivial": {"model": "haiku", "effort": "low", "tokens": 4000, "phases": [0, 4, 5]},
+    "leve": {"model": "haiku", "effort": "medium", "tokens": 10000, "phases": [0, 1, 4, 5]},
+    "moderado": {"model": "sonnet", "effort": "medium", "tokens": 25000, "phases": [0, 1, 2, 4, 5]},
+    "complejo": {"model": "opus", "effort": "high", "tokens": 60000, "phases": [0, 1, 2, 4, 5]},
+    "critico": {"model": "opus", "effort": "max", "tokens": 120000, "phases": [0, 1, 2, 3, 4, 5]}
+  }
+}

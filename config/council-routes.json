@@ -1,0 +1,6 @@
+{
+  "claude": "claude:sonnet:high",
+  "codex": "codex:gpt-6-sol:high",
+  "agy": "agy:gemini-4-neon-high",
+  "muse": "muse:muse-wonder-1.0:high"
+}

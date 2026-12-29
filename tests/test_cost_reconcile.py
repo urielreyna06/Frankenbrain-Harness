@@ -25,7 +25,7 @@ from src.cost_reconcile import (
 REAL_ROW = {
     "timestamp": "2026-08-05T05:42:22.225Z",
     "session_id": "fc948d6d-7da4-4d20-8098-e1d20b579e76",
-    "transcript_path": "/home/hambu/.claude-work/projects/-home-hambu/fc948d6d.jsonl",
+    "transcript_path": "/home/example/.claude-work/projects/-home-example/fc948d6d.jsonl",
     "model": "claude-sonnet-5",
     "input_tokens": 5318,
     "output_tokens": 37573,

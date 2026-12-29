@@ -1,0 +1,15 @@
+{
+  "waivers": [
+    {
+      "id": "GHSA-cg8m-r9f2-5wm2",
+      "package": "black",
+      "version": "26.5.1",
+      "reason": "Advisory only affects psf/black GitHub Action with use_pyproject:true. This repo does not use psf/black Action (.github/workflows/ci.yml runs python -m black CLI) and has no root pyproject.toml. black==26.5.1 is pinned by D054 to avoid formatting churn.",
+      "evidence": [
+        "docs/audits/D010-security.md#L13",
+        ".github/workflows/ci.yml#L29-L30"
+      ],
+      "expires_at": "2027-03-13"
+    }
+  ]
+}

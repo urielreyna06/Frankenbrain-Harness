@@ -23,7 +23,7 @@ Live operating snapshot. Workflow: [[spec-session-pack]]. Overwritten in place.
 
 ## Active Orca automations
 
-- `c1a953c3` -- lunes 09:00.
+- `auto-0001` -- lunes 09:00.
 
 ## Open items
 

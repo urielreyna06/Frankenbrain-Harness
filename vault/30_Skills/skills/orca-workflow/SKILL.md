@@ -32,7 +32,7 @@ If the CLI says the app is not running, `<cli> open --json` and retry once. If i
 
 ## FBK workspace
 
-The FBK repository is `A:\dev\frankenbrain` in Windows and `/mnt/a/dev/frankenbrain` in Ubuntu WSL. Select the repository folder as the Orca project; `/home/hambu` is a home directory, not this project's root. Confirm the terminal's `pwd` and the chosen runtime before launching agents or editing files.
+Select your local Frankenbrain repository checkout as the Orca project (not your user home directory). Confirm the terminal's `pwd` and the chosen runtime before launching agents or editing files.
 
 Keep FBK's vault authoritative. Read and write its notes only through `bin/fbk` bridges, follow the re-entry chain, and route through `30_Skills/skills-index.md`. Orca's worktree, terminal, browser, and agent state belongs to Orca; use the version-matched CLI guide for those operations. Load its relevant reference before browser, automation, or publishing actions. A full agent handoff is not supervised orchestration unless the user asks to supervise it.
 

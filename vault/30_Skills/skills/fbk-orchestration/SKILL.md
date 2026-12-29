@@ -70,7 +70,7 @@ On a failed test, degraded result, newly discovered scope or HIGH/CRITICAL revie
 ## Delegate run rules (learnt 2026-10-25/26)
 
 - One `opencode run` at a time: parallel runs deadlock on the models.dev cache lock.
-- Run OpenCode from a small directory and pass files with `-f`: from the repo cwd it hangs at the project snapshot on `/mnt/a`.
+- Run OpenCode from a small directory and pass files with `-f`: from a large repository cwd on cross-OS mounts it can hang during the project snapshot.
 - Muse only through `--agent muse`: the default `build` agent fails on the REA MCP schema depth.
 - Close stdin for every background delegate (`< /dev/null`): both `opencode run` and `codex exec` otherwise wait for input until the timeout (confirmed 2026-10-26).
 - Wrap every delegate in `timeout`. Effort: Codex `-c model_reasoning_effort=medium`, OpenCode default variant (operator, 2026-10-26: budget plans). Higher effort only on workload-tier escalation or a recorded council decision (D110).

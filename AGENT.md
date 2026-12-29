@@ -28,12 +28,12 @@ Todo bridge corre así, desde la raíz del repo de código (no desde el
 vault):
 
 ```bash
-cd /ruta/a/tu/checkout   # raíz del repo; p. ej. A:\dev\frankenbrain
-python -m src.<bridge> --vault /ruta/a/tu/vault [args...]
+cd /path/to/your/checkout   # raíz del repo (p. ej. ~/dev/frankenbrain o C:\dev\frankenbrain)
+python -m src.<bridge> --vault /path/to/your/vault [args...]
 ```
 
-(`frankenbrain-core` es solo el nombre del remoto, `urielreyna06/frankenbrain-core`;
-un clon nuevo crea esa carpeta, pero este checkout local es `A:\dev\frankenbrain`.)
+(El nombre de carpeta del checkout local depende de tu máquina; el vault vive
+en `vault/` dentro del checkout y se resuelve mediante `.frankenbrain/frankenbrain-workspace.yaml`.)
 
 | Querés… | Bridge | Forma |
 |---|---|---|
@@ -76,7 +76,7 @@ convierte en "0 findings". Para exceptuar una línea legítima (un fixture
 de test), agregar el comentario `secrets-gate: allow` en esa misma línea —
 queda visible en el diff para que un revisor pueda objetarla.
 
-Tabla completa (39 módulos) en [`docs/GUIDE.md`](docs/GUIDE.md#3-the-bridges--what-is-built-and-its-job).
+Tabla completa de módulos: ejecuta `bin/fbk --help` o revisa `src/`.
 
 La columna "Forma" muestra solo el bridge y sus argumentos propios —
 armá el comando completo anteponiendo `python -m src.` y agregando
@@ -118,8 +118,7 @@ python -m src.read_note "00_System/README.md" --vault /ruta/a/tu/vault --summary
 - **`ollama_bridge`** es distinto: imprime un único objeto JSON con el
   resultado completo del loop — `exit_code`, `reason`, `ok`, `read_only_ok`,
   `final_message`, `tokens`, `steps` (lista por paso: `tool`, `status`,
-  `output_bytes`, `duration_ms`, `item_count`). Exit codes 0–8, tabla
-  completa en [`docs/ollama-agent-manual.md`](docs/ollama-agent-manual.md#exit-codes).
+  `output_bytes`, `duration_ms`, `item_count`). Exit codes 0–8 definidos en `src/ollama_bridge.py`.
 
 ## 4. `expect_head` y guardrails
 
@@ -145,10 +144,7 @@ python -m src.read_note "00_System/README.md" --vault /ruta/a/tu/vault --summary
   READ / PROPOSE / APPLY: lectura siempre permitida, propuesta de cambio
   mostrada y aprobada antes de escribir, y **el harness nunca escribe el
   vault directamente** — solo el bridge autorizado puede. El harness es la
-  segunda línea de defensa; los bridges de `src/` son la primera. Ver
-  [`docs/opencode-guardrails.md`](docs/opencode-guardrails.md) para el
-  ejemplo completo (incluye qué NO es expresable en permisos de harness y
-  por qué el bridge sigue siendo necesario incluso con harness configurado).
+  segunda línea de defensa; los bridges de `src/` son la primera (`src/hardstop.py` y `config/hardstop-policy.json`).
 
 ## 5. Reglas de trabajo
 
@@ -182,8 +178,7 @@ python -m src.read_note "00_System/README.md" --vault /ruta/a/tu/vault --summary
 
 - **Path:** ninguno por defecto. Se activa con `--telemetry-path
   <archivo.jsonl>` (la mayoría de los bridges) o la variable de entorno
-  `FB_TELEMETRY_PATH` (fallback, no todos los bridges la consultan — ver
-  [`SETUP.md`](SETUP.md#4-variables-de-entorno) para la lista exacta).
+  `FB_TELEMETRY_PATH` (fallback; ver [`SETUP.md`](SETUP.md)).
 - **No apuntar telemetría a carpetas canónicas del vault** (`00_System/`,
   `10_Specs/`, `20_Checkpoints/`, `30_Skills/`) — usar un path de trabajo
   fuera del vault, ej. `/tmp/frankenbrain_telemetry.jsonl`.

@@ -1,6 +1,6 @@
 # Teammate Setup Guide
 
-Portable onboarding guide for cloning and running `frankenbrain-core` on native Windows (PowerShell 7) or Linux. For detailed platform notes and compatibility status, see [docs/installation/windows.md](installation/windows.md), [docs/installation/linux.md](installation/linux.md), and [docs/installation/dependencies.md](installation/dependencies.md).
+Portable onboarding guide for cloning and running **FrankenBrain Harness** on native Windows (PowerShell 7) or Linux. For detailed platform notes and compatibility status, see [docs/installation/windows.md](installation/windows.md), [docs/installation/linux.md](installation/linux.md), [docs/installation/dependencies.md](installation/dependencies.md), and [docs/CACHYOS-RESUME.md](CACHYOS-RESUME.md).
 
 ## 1. Prerequisites and Clone
 
@@ -15,14 +15,14 @@ Optional tools: **Obsidian** (to browse and edit Markdown notes visually; the Py
 Clone the repository:
 
 ```bash
-git clone https://github.com/<owner>/frankenbrain-core.git
-cd frankenbrain-core
+git clone https://github.com/urielreyna06/Frankenbrain-Harness.git
+cd Frankenbrain-Harness
 ```
 
 On Windows PowerShell, clone into a local folder such as `C:\dev\frankenbrain`:
 
 ```powershell
-git clone https://github.com/<owner>/frankenbrain-core.git C:\dev\frankenbrain
+git clone https://github.com/urielreyna06/Frankenbrain-Harness.git C:\dev\frankenbrain
 Set-Location C:\dev\frankenbrain
 ```
 
@@ -91,7 +91,7 @@ Create your machine-local configuration files from the tracked templates. All of
 
 ## 4. Local Vault Memory (Stays Private on Your Machine)
 
-`frankenbrain-core` separates shared repository assets from each developer's local memory:
+`Frankenbrain-Harness` separates shared repository assets from each developer's local memory:
 
 - **Shared in Git:** `src/`, `tests/`, `templates/vault/` (public starter vault structure without personal notes), `vault/30_Skills/` (distributable skills and agents), and starter `README.md` files.
 - **Gitignored local memory:** Personal vault directories and notes—`vault/20_Checkpoints/`, `vault/00_Frankenbrain/`, `vault/copilot/`, `vault/Dashboards/`, and personal notes inside `vault/00_System/` (along with local/app files such as `.obsidian/`, `.frankenbrain/`, and `30_Skills/usage.jsonl`)—are excluded by `.gitignore` and `vault/.gitignore`. Each teammate keeps their own persistent memory locally without committing personal context.

@@ -1,0 +1,5 @@
+{
+  "note": "Opt-in template: copy to config/orchestration-preauth.json, set directive to true, and list desired levels in preauthorized_levels (e.g. moderado, complejo, critico). Missing file or directive=false means no preauthorization (safe default). Hard stops always remain in force.",
+  "preauthorized_levels": [],
+  "directive": false
+}

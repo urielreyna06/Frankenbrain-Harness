@@ -118,6 +118,17 @@ def test_rule_b_flags_windows_linux_and_wsl_paths_in_high_risk_surfaces(
     _track(repo, "hooks/pre.sh", "echo C:\\Users\\carol\\bin\n")
     _track(repo, "vault/00_System/shared-guide.md", "See /home/dave/docs\n")
     _track(repo, "docs/TEAMMATE-SETUP.md", "Path: C:\\Users\\eve\\proj\n")
+    _track(
+        repo,
+        "vault/30_Skills/skills/demo/SKILL.md",
+        "Load C:\\Users\\alice\\.codex\\agents\\a.toml from /mnt/a or /home/bob/work\n",
+    )
+    _track(
+        repo,
+        "templates/vault/30_Skills/skills/demo/SKILL.md",
+        "Bad path C:\\Users\\alice\\x and /mnt/c/dev\n",
+    )
+    _track(repo, ".env.skills.example", "OBSIDIAN_VAULT_PATH=/mnt/a/Obsidian/Vault\n")
 
     # Non-high-risk surface should not trigger Rule B
     _track(
@@ -141,6 +152,12 @@ def test_rule_b_flags_windows_linux_and_wsl_paths_in_high_risk_surfaces(
         ("hooks/pre.sh", "windows-user-path"),
         ("vault/00_System/shared-guide.md", "linux-user-path"),
         ("docs/TEAMMATE-SETUP.md", "windows-user-path"),
+        ("vault/30_Skills/skills/demo/SKILL.md", "windows-user-path"),
+        ("vault/30_Skills/skills/demo/SKILL.md", "linux-user-path"),
+        ("vault/30_Skills/skills/demo/SKILL.md", "wsl-mount-path"),
+        ("templates/vault/30_Skills/skills/demo/SKILL.md", "windows-user-path"),
+        ("templates/vault/30_Skills/skills/demo/SKILL.md", "wsl-mount-path"),
+        (".env.skills.example", "wsl-mount-path"),
     }
 
 

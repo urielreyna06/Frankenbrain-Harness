@@ -53,17 +53,26 @@ _HOME_PATH_SURFACES_PREFIXES: tuple[str, ...] = (
     ".opencode/",
     "hooks/",
     "vault/00_System/",
+    "vault/30_Skills/skills/",
+    "vault/30_Skills/agents/",
+    "templates/vault/",
 )
-_HOME_PATH_SURFACES_EXACT: frozenset[str] = frozenset({"docs/TEAMMATE-SETUP.md"})
+_HOME_PATH_SURFACES_EXACT: frozenset[str] = frozenset(
+    {"docs/TEAMMATE-SETUP.md", ".env.skills.example"}
+)
 _WSL_MOUNT_SURFACES_PREFIXES: tuple[str, ...] = (
     "config/",
     ".claude/",
     ".opencode/",
+    "vault/30_Skills/skills/",
+    "vault/30_Skills/agents/",
+    "templates/vault/",
 )
+_WSL_MOUNT_SURFACES_EXACT: frozenset[str] = frozenset({".env.skills.example"})
 
 _WINDOWS_USER_RE = re.compile(r"""[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s"'`<>%${}]+""")
 _LINUX_USER_RE = re.compile(r"/home/[a-zA-Z0-9._-]+/")
-_WSL_MOUNT_RE = re.compile(r"/mnt/[a-z]/")
+_WSL_MOUNT_RE = re.compile(r"/mnt/[a-z](?:/|\b)")
 
 _LOCAL_DENYLIST_REL = Path(".frankenbrain") / "privacy-patterns.local"
 
@@ -143,7 +152,9 @@ def _is_home_path_surface(rel_path: str) -> bool:
 
 
 def _is_wsl_mount_surface(rel_path: str) -> bool:
-    return rel_path.startswith(_WSL_MOUNT_SURFACES_PREFIXES)
+    return rel_path in _WSL_MOUNT_SURFACES_EXACT or rel_path.startswith(
+        _WSL_MOUNT_SURFACES_PREFIXES
+    )
 
 
 def _read_text_file(path: Path) -> str | None:

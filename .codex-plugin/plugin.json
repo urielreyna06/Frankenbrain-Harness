@@ -1,12 +1,12 @@
 {
   "name": "frankenbrain",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "description": "Frankenbrain workspace plugin: session bootstrap for the vault memory layer (skills load from ~/.agents/skills via skills_install)",
   "author": {
     "name": "urielreyna06",
     "url": "https://github.com/urielreyna06"
   },
-  "repository": "https://github.com/urielreyna06/frankenbrain-core",
+  "repository": "https://github.com/urielreyna06/Frankenbrain-Harness",
   "keywords": ["skills", "vault", "obsidian", "memory", "workflow", "bridges"],
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
@@ -16,6 +16,6 @@
     "developerName": "urielreyna06",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read", "Write"],
-    "websiteURL": "https://github.com/urielreyna06/frankenbrain-core"
+    "websiteURL": "https://github.com/urielreyna06/Frankenbrain-Harness"
   }
 }

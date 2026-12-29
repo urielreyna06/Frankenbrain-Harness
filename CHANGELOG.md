@@ -1,0 +1,21 @@
+# Changelog — FrankenBrain Harness
+
+All notable changes to the public **FrankenBrain Harness** distribution follow [Semantic Versioning](https://semver.org/).
+
+## [1.1.0] — 2026-12-29
+
+### Security & Privacy Hardening
+- Removed machine-specific paths and personal identifiers from distributed skills, agents, examples, docs, and tests (`codex-e2-specialists`, `orca-workflow`, `vault-metadata-audit`, `fbk-orchestration`, `doc-drift`, `.env.skills.example`, `AGENT.md`, `docs/installation/*`).
+- Expanded `src/privacy_guard.py` Rule B to mechanically block hardcoded Windows user paths (`C:\Users\<user>`), Linux home paths (`/home/<user>/`), and WSL drive mounts (`/mnt/<drive>`) inside `vault/30_Skills/skills/`, `vault/30_Skills/agents/`, `templates/vault/`, and `.env.skills.example`.
+- Added offline SAST + secrets check (`src/security_check.py --offline`) to the mirror publish gate in `src/harness_sync.py` alongside `privacy_guard` and `secrets_gate` (fail-closed).
+- Excluded core-only publisher files (`bin/fbk-harness-sync-auto.ps1`, `src/harness_sync.py`, `tests/test_harness_sync*.py`) and personal preauthorization (`config/orchestration-preauth.json`; replaced by opt-in `config/orchestration-preauth.example.json` so public users start safe-by-default).
+
+### Replicability & Dual-OS (Windows + Linux/CachyOS)
+- Exported portable starter vault contracts and empty schema-valid ledgers from `templates/vault/` so fresh public clones resolve `vault/` and pass `python -m src.local_ci --fast` (11/11 PASS) and, after `./bootstrap.sh` or `python -m src.vault_graph`, `python -m src.status` (4/4 OK) without any personal memory.
+- Exported missing runtime artifacts required for standalone replication: `.frankenbrain/frankenbrain-workspace.yaml` (rewritten to `frankenbrain-harness` / `Frankenbrain-Harness` and trackable via `.frankenbrain/*` + exception), `pytest.ini`, `.gitattributes`, `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `.claude/commands/`, `docs/installation/`, `docs/CACHYOS-RESUME.md`, and `config/*.json` (`hardstop-policy.json`, `workload-routing.json`, `council-routes.json`, `orchestration-preauth.example.json`, `security-ignore.json`).
+- Preserved POSIX executable git modes (`100755`) across `bootstrap.sh`, `bin/fbk*`, `hooks/*`, and `githooks/pre-push` during Windows-to-mirror sync so Linux/CachyOS clones run immediately without `Permission denied`.
+- Hardened `bootstrap.sh` with atomic `O_EXCL|O_NOFOLLOW` file creation for local config and Linux `.venv/bin/python` preference in bash hooks and `hooks/codex_hook.py` (PEP 668 compatible).
+- Aligned plugin manifest versions (`1.1.0`) and repository URLs to `urielreyna06/Frankenbrain-Harness`; verified `claude plugin validate` passes.
+
+## [1.0.0 – 1.0.9] — 2026-12-19 to 2026-12-29
+- Initial public release of FrankenBrain Harness bridges, skills, agents, hooks, local CI gates, and automated mirror syncs.

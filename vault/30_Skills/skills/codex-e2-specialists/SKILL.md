@@ -12,7 +12,7 @@ do_not_trigger:
 
 # Codex E2 specialists
 
-Bridge to the 12 curated Codex specialist agents (`agency-agents`, MIT) installed in `C:\Users\ureyn\.codex\agents\*.toml`; each of those 12 files carries the header `# managed-by: fbk-carril-e` with its tier (other files in that folder belong to `frankenbrain-core` or local Codex defaults). Each file defines `name`, `model`, `description` and `developer_instructions`. The adoption record lives in [[decision-log]] (2026-10-20 and 2026-12-21); this skill is the executable route to those agents.
+Bridge to the 12 curated Codex specialist agents (`agency-agents`, MIT) installed in `~/.codex/agents/*.toml`; each of those 12 files carries the header `# managed-by: fbk-carril-e` with its tier (other files in that folder belong to Frankenbrain or local Codex defaults). Each file defines `name`, `model`, `description` and `developer_instructions`. The adoption record lives in [[decision-log]] (2026-10-20 and 2026-12-21); this skill is the executable route to those agents.
 
 ## The 12 specialists
 
@@ -43,7 +43,7 @@ Examples: "arquitectura de seguridad" goes to security-architect; "pruebas de AP
 
 `src/delegate_dispatch.py` validates routes as `codex:<model>` with an optional effort segment (`minimal`, `low`, `medium`, `high`, `xhigh`) and sends the prompt on stdin; there is no flag to select a Codex agent profile. So the profile travels inside the brief:
 
-1. Pick the agent from the table and open `C:\Users\ureyn\.codex\agents\<slug>.toml`.
+1. Pick the agent from the table and open `~/.codex/agents/<slug>.toml`.
 2. Build the brief file: paste the file's `developer_instructions` verbatim at the top, then the task with scope, repo paths and the verification command.
 3. Launch through the B21/B22 gate, using the `model` field of the chosen agent file as the route model:
 

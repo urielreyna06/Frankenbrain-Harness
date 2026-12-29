@@ -18,7 +18,7 @@ a command attached.
 > jobs under one name is worse than duplication or absence, and it stopped being
 > cosmetic once agents were measured to **self-select by description**: the harness
 > routes on the description, so a colliding name routes work to whichever file wins
-> the path. See `decision-log` 2026-08-05 and [[backlog]] B0.
+> the path. See `decision-log` 2026-08-05 and `backlog` B0.
 
 ## Prompt Defense Baseline
 
@@ -55,7 +55,7 @@ that evidence is unavailable, name the gap and return `BLOCKED`; do not guess.
 1. **Gather evidence first.** Run the checks; do not read and infer.
 
    ```bash
-   cd /mnt/a/dev/frankenbrain
+   cd <repo-root>
    pytest tests/ -q | tail -1                                   # real test count
    python3 -m src.vault_links   # dead links
    git log --oneline -10                                        # what actually changed
