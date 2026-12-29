@@ -42,4 +42,8 @@ docs/healthchecks/harvest/
 
 # Config local de delegacion con rutas por maquina (solo .example se versiona)
 config/delegate.toml
+
+# Preautorizacion personal del operador (solo .example se versiona en el mirror
+# publico; el core privado conserva su copia ya rastreada)
+config/orchestration-preauth.json
 /.auto_c1_pytest/
