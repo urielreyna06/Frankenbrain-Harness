@@ -613,3 +613,41 @@ def test_windows_wrapper_without_native_python_is_noop(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {}
+
+
+def test_is_trusted_accepts_verified_linked_worktree_and_rejects_forged(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess
+
+    main_repo = tmp_path / "main"
+    main_repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=main_repo, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "t@example.com"], cwd=main_repo, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "T"], cwd=main_repo, check=True)
+    (main_repo / "a.txt").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "add", "a.txt"], cwd=main_repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=main_repo, check=True)
+
+    wt = tmp_path / "wt"
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(wt), "HEAD"],
+        cwd=main_repo,
+        check=True,
+        capture_output=True,
+    )
+
+    forged = tmp_path / "forged"
+    forged.mkdir()
+    (forged / ".git").write_text(
+        f"gitdir: {(main_repo / '.git' / 'worktrees' / 'wt').as_posix()}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(ci_check, "PLUGIN_ROOT", main_repo.resolve())
+    monkeypatch.setattr(ci_check, "TRUST_FILE", tmp_path / "no-trust-file")
+
+    assert ci_check.is_trusted(wt) is True
+    assert ci_check.is_trusted(forged) is False

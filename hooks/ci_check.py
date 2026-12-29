@@ -40,9 +40,36 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 TRUST_FILE = Path.home() / ".config" / "frankenbrain" / "ci-trusted-repos"
 
 
+def _is_linked_worktree_of(candidate: Path, target: Path) -> bool:
+    """True when *candidate* is a verified linked git worktree of *target*."""
+    dot_git = candidate / ".git"
+    if dot_git.is_symlink() or not dot_git.is_file():
+        return False
+    try:
+        pointer = dot_git.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return False
+    if not pointer.startswith("gitdir:"):
+        return False
+    try:
+        admin = (candidate / pointer[len("gitdir:") :].strip()).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    if admin.parent.name != "worktrees":
+        return False
+    git_dir = admin.parent.parent
+    if git_dir.name != ".git" or git_dir.parent.resolve() != target.resolve():
+        return False
+    try:
+        back = (admin / "gitdir").read_text(encoding="utf-8").strip()
+        return (admin / back).resolve(strict=True) == dot_git.resolve(strict=True)
+    except (OSError, RuntimeError, UnicodeDecodeError):
+        return False
+
+
 def is_trusted(root: Path) -> bool:
     root = root.resolve()
-    if root == PLUGIN_ROOT:
+    if root == PLUGIN_ROOT or _is_linked_worktree_of(root, PLUGIN_ROOT):
         return True
     try:
         lines = TRUST_FILE.read_text(encoding="utf-8").splitlines()

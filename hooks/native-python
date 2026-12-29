@@ -5,7 +5,15 @@ prepare_native_python() {
     command -v cygpath >/dev/null 2>&1 || return 2
     local core_path python_path
     core_path="$(cygpath -u "$1")" || return 2
-    python_path="${FRANKENBRAIN_PYTHON:-$core_path/.venv/Scripts/python.exe}"
+    if [[ -n "${FRANKENBRAIN_PYTHON:-}" ]]; then
+        python_path="$FRANKENBRAIN_PYTHON"
+    elif [[ -f "$core_path/.venv/Scripts/python.exe" ]]; then
+        python_path="$core_path/.venv/Scripts/python.exe"
+    elif [[ -n "${LOCALAPPDATA:-}" && -f "$(cygpath -u "$LOCALAPPDATA")/frankenbrain/venv/Scripts/python.exe" ]]; then
+        python_path="$(cygpath -u "$LOCALAPPDATA")/frankenbrain/venv/Scripts/python.exe"
+    else
+        python_path="$core_path/.venv/Scripts/python.exe"
+    fi
     python_path="$(cygpath -u "$python_path")" || return 2
     [[ -f "$python_path" && -x "$python_path" ]] || return 1
     NATIVE_CORE="$(cygpath -w "$core_path")" || return 2
