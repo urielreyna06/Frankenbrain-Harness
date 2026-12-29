@@ -12,6 +12,9 @@ All notable changes to the public **FrankenBrain Harness** distribution follow [
 ### Fixed
 - `tests/test_vault_template.py` failed in the full suite since 1.1.0 because it rejected the starter `decision-log.md`.
 - `.gitignore` now covers `config/orchestration-preauth.json`.
+- Fresh clones no longer show the `bin/*.cmd` files as modified, which could have aborted a later `git pull`.
+- `src/lane_runner.py` required the Windows variable `SYSTEMROOT` and always aborted on Linux.
+- `src/rea_windows.py` now rejects a config when the new section would land inside a multiline string.
 
 ## [1.1.1] — 2026-12-29
 

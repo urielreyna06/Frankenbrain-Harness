@@ -108,6 +108,17 @@ def test_upsert_handles_commented_headers_and_rejects_broken_toml(tmp_path: Path
     with pytest.raises(ValueError, match="generated TOML is invalid"):
         rw.upsert_rea_env(multiline, providers)
 
+    # The real section is already right, but the edit would hit the string. A
+    # literal string keeps the result valid TOML with Windows paths too.
+    decoy = (
+        "note = '''\n[mcp_servers.rea.env]\nold = 1\n[fake_section]\n'''\n"
+        "[mcp_servers.rea]\n" + rw.render_env_block(providers)
+    )
+    with pytest.raises(ValueError, match="changes more than the env"):
+        rw.upsert_rea_env(decoy, providers)
+
+    assert "nan" in rw.upsert_rea_env("x = nan\n[mcp_servers.rea]\n", providers)
+
 
 def test_overrides_require_markers_and_discovery_prefers_newer_numeric_version(
     tmp_path: Path,

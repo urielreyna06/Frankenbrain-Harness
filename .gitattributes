@@ -1,6 +1,6 @@
 * text=auto eol=lf
-*.cmd text eol=crlf
-*.bat text eol=crlf
+*.cmd -text
+*.bat -text
 *.png binary
 *.jpg binary
 *.gif binary

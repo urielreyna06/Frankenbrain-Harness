@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -122,6 +123,7 @@ def test_trigger_prunes_old_files(tmp_path: Path, monkeypatch) -> None:
     assert len(list(directory.iterdir())) == 50
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows process flags")
 def test_windows_launch_retries_without_breakaway(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("FBK_CI_SELFHEAL", "1")
     monkeypatch.setattr(ci_selfheal_trigger.os, "name", "nt")

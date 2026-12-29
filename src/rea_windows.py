@@ -257,9 +257,19 @@ def upsert_rea_env(toml_text: str, providers: ProviderPaths) -> str:
         updated = prefix + block + sep + suffix
 
     try:
-        tomllib.loads(updated)
+        # Floats stay text: nan is never equal to itself.
+        expected = tomllib.loads(toml_text, parse_float=str)
+        parsed = tomllib.loads(updated, parse_float=str)
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"generated TOML is invalid: {exc}") from exc
+    # Text matching can land inside a multiline string and still parse, so the
+    # result must equal the original with only the env section changed.
+    new_env = tomllib.loads(block)["mcp_servers"]["rea"]["env"]
+    rea = expected.get("mcp_servers", {}).get("rea")
+    if isinstance(rea, dict):
+        rea["env"] = new_env
+    if rea is None or parsed != expected:
+        raise ValueError("generated TOML is invalid: it changes more than the env")
     return updated
 
 

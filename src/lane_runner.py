@@ -46,7 +46,9 @@ CHILD_ALLOW = (
     "HOMEDRIVE",
     "HOMEPATH",
     "COMSPEC",
+    *(() if os.name == "nt" else ("HOME", "TMPDIR", "LANG")),
 )
+CHILD_REQUIRED = ("PATH", "SYSTEMROOT" if os.name == "nt" else "HOME")
 
 
 def run_command(
@@ -62,9 +64,7 @@ def run_command(
             # F1 (advisor r3): gates run delegate-authored tests, so they get
             # the same scrubbed environment as the delegate, never os.environ.
             env = {
-                **build_child_env(
-                    CHILD_ALLOW, dict(os.environ), ("PATH", "SYSTEMROOT")
-                ),
+                **build_child_env(CHILD_ALLOW, dict(os.environ), CHILD_REQUIRED),
                 "PYTHONPATH": str(trusted_repo),
                 "PYTHONSAFEPATH": "1",
                 "PYTHONDONTWRITEBYTECODE": "1",
@@ -410,7 +410,7 @@ def repair_lane(
     try:
         brief = write_brief(state, run_id)
         source = dict(os.environ)
-        env = build_child_env(CHILD_ALLOW, source, ("PATH", "SYSTEMROOT"))
+        env = build_child_env(CHILD_ALLOW, source, CHILD_REQUIRED)
         env = {
             **env,
             "FBK_LANE_MODE": "unattended",

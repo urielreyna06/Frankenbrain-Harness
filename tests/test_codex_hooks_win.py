@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from hooks import codex_hook
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +66,7 @@ def test_hardstop_internal_error_fails_closed(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["permissionDecision"] == "deny"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows PowerShell")
 def test_weekly_schedule_has_review_and_missing_python_fails_cleanly(tmp_path):
     script = ROOT / "bin/fbk-scheduled.ps1"
     assert "src.weekly_review" in script.read_text()
