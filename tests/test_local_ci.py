@@ -1,7 +1,10 @@
 """The local Done gate runs every check and reports one stable verdict."""
 
 import json
+import os
 import subprocess
+
+import pytest
 
 from src import local_ci
 
@@ -224,7 +227,7 @@ def test_measurable_gate_check_exists_and_uses_current_interpreter(
     _statuses(tmp_path, monkeypatch, capsys, fake_run)
     gate = [c for c in commands if "src.measurable_gate" in c]
     assert len(gate) == 1
-    assert gate[0][0] == str(local_ci.Path(local_ci.sys.executable).resolve())
+    assert gate[0][0] == local_ci._interpreter()
 
 
 def test_measurable_gate_exit_codes_map_to_statuses(tmp_path, monkeypatch, capsys):
@@ -295,3 +298,26 @@ def test_print_table_is_safe_on_cp1252_console(monkeypatch):
     local_ci._print_table([check], "fast")
     stream.flush()
     assert b"bad" in raw.getvalue()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX venvs symlink the interpreter")
+def test_local_ci_keeps_symlinked_venv_interpreter(tmp_path, monkeypatch):
+    system_py = tmp_path / "usr" / "python3"
+    system_py.parent.mkdir()
+    system_py.write_text("", encoding="utf-8")
+    venv_py = tmp_path / "venv" / "python"
+    venv_py.parent.mkdir()
+    venv_py.symlink_to(system_py)
+    monkeypatch.setattr(local_ci.sys, "executable", str(venv_py))
+    assert local_ci._interpreter("nt") == str(system_py.resolve())
+    recorded: list[list[str]] = []
+
+    def fake_run(name, cmd, cwd, fix, **_kwargs):
+        recorded.append(list(cmd))
+        return local_ci.Check(name=name, status="PASS", command=cmd, output="", fix=fix)
+
+    monkeypatch.setattr(local_ci, "_run", fake_run)
+    local_ci.run_checks(tmp_path, tmp_path / "vault", "fast")
+    python_commands = [cmd for cmd in recorded if "-m" in cmd]
+    assert python_commands
+    assert all(cmd[0] == str(venv_py) for cmd in python_commands)

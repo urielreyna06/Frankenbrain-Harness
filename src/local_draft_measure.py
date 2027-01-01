@@ -255,6 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         list(args.models),
         commits_count=args.commits,
         timeout=args.timeout,
+        probe_fn=probe_ollama_models,
     )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -1,9 +1,22 @@
 import json
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
 
 from src import lane_runner
+
+
+@pytest.fixture(autouse=True)
+def fixed_today(monkeypatch):
+    """The fixtures use reports dated 2026-12-21, which expire after 8 days."""
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 21)
+
+    monkeypatch.setattr(lane_runner, "date", FixedDate)
 
 
 def fake_quota(width=1, status="AVAILABLE"):
@@ -667,6 +680,8 @@ def test_post_commit_deleted_test_assertion_is_guarded(tmp_path, monkeypatch):
         "src/quota_status.py",
         "src/file_lock.py",
         "src/harness_sync.py",
+        "src/harness_sync_auto.py",
+        "src/linux_units.py",
         "src/public_export.py",
         "src/frontmatter.py",
         "src/workspace.py",

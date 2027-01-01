@@ -262,7 +262,11 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   after resume from sleep. Task scripts start in System32, so each must
   `Set-Location` to the repo root (`bin/fbk-harness-sync-auto.ps1`). Linux
   runs the same steps from `systemd --user` timers:
-  `bin/fbk scheduled_jobs install` (`src/scheduled_jobs.py`). `FBK plugin-sync`
+  `bin/fbk scheduled_jobs install` (`src/scheduled_jobs.py`). The lanes, the
+  mirror sync and the board use `bin/fbk linux_units install`
+  (`src/linux_units.py`); lanes and sync run on one machine only, so they stay
+  off until the operator passes `--windows-disabled`.
+  `FBK plugin-sync`
   (daily) merges upstream releases into our modified Orca plugins
   (`src/orca_plugin_sync.py`); it stops on conflicts, new test failures or new
   permissions and never passes `--approve`. Each state Orca took is tagged

@@ -113,10 +113,18 @@ def _harvest_check(
     return _run(name, command, repo, _display(command))
 
 
+def _interpreter(os_name: str = os.name) -> str:
+    """Current interpreter. A POSIX venv links python to the system one, which
+    lacks the venv dependencies, so symlinks are only resolved on Windows."""
+    if os_name == "nt":
+        return str(Path(sys.executable).resolve())
+    return os.path.abspath(sys.executable)
+
+
 def run_checks(repo: Path, vault: Path, mode: str) -> list[Check]:
-    python = str(Path(sys.executable).resolve())
+    python = _interpreter()
     black_name = "black.exe" if os.name == "nt" else "black"
-    black_path = Path(sys.executable).resolve().with_name(black_name)
+    black_path = Path(python).with_name(black_name)
     black_cmd = [str(black_path)] if black_path.is_file() else [python, "-m", "black"]
     store = vault / "10_Specs" / "arquitectura" / "lesson-memory.json"
     checks = [

@@ -345,6 +345,8 @@ def protected_path(path: str) -> bool:
                 "vault_lock.py",
                 "learning_capture.py",
                 "harness_sync.py",
+                "harness_sync_auto.py",
+                "linux_units.py",
                 "public_export.py",
             }
             or name.startswith(("delegate_", "hardstop"))

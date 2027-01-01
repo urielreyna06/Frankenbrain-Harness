@@ -9,7 +9,16 @@ All notable changes to the public **FrankenBrain Harness** distribution follow [
 - The public `harvest-manifest.json` now lists the watched public upstreams, so each clone can check them on its own.
 - `src.upstream_prepare` writes a short `<date>-resumen.md` and exits 3 when no upstream answers (for example, without `gh auth login`).
 
+### Orca plugins
+- Added `src/orca_plugin_sync.py` and the daily `plugin-sync` job: merges new upstream releases into locally modified Orca plugins. It stops on conflicts, new test failures or new permissions. `--versions` lists the installed states and `--restore` goes back to one. Without those plugin folders it does nothing.
+
+### Linux
+- Added `src/linux_units.py`: installs the board and the learning and repair lanes as `systemd --user` units. The lanes stay off until you pass `--windows-disabled`, so they never run on two machines at once.
+
 ### Fixed
+- `src/local_ci.py` used the system Python instead of the virtual environment on Linux, which failed 4 of its checks.
+- The `lane_runner` tests used fixed dates and started failing 8 days later.
+- Five Python files were published with Windows line endings.
 - `tests/test_vault_template.py` failed in the full suite since 1.1.0 because it rejected the starter `decision-log.md`.
 - `.gitignore` now covers `config/orchestration-preauth.json`.
 - Fresh clones no longer show the `bin/*.cmd` files as modified, which could have aborted a later `git pull`.
