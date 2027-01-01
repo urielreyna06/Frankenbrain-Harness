@@ -44,6 +44,7 @@ SCHEDULES: dict[str, tuple[str, str, int]] = {
     ),
     "learning-collect": ("*-*-* 21:00:00", "-Daily -At 21:00", 300),
     "security-check": ("*-*-* 08:30:00", "-Daily -At 08:30", 120),
+    "plugin-sync": ("*-*-* 08:30:00", "-Daily -At 08:30", 360),
 }
 
 
@@ -120,6 +121,8 @@ def job_steps(job: str, state: Path, today: str) -> list[tuple[str, list[str]]]:
                 ],
             )
         ]
+    if job == "plugin-sync":
+        return [("orca_plugin_sync", ["src.orca_plugin_sync"])]
     raise ValueError(f"unknown job: {job}")
 
 

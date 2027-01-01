@@ -255,14 +255,20 @@ repo is the shape, and plugins/hooks are per-harness adapters. Pointers only:
   observability of the harness. On Windows the user task `FBK esbk-roadmap`
   (`bin/esbk-roadmap-ensure.ps1`, at logon + daily 08:00) keeps it serving at
   `http://127.0.0.1:8765/`; do not start a second server by hand.
-- **Scheduled tasks (Windows)** — the six `FBK *` Task Scheduler actions run
+- **Scheduled tasks (Windows)** — the `FBK *` Task Scheduler actions run
   `wscript.exe //B //NoLogo bin\fbk-hidden.vbs [--delay N] powershell.exe ...`
   (hidden window, exit code preserved; `powershell -WindowStyle Hidden` still
   flashes a console). Delays of 0/60/120/180/240/300 s stagger catch-up runs
   after resume from sleep. Task scripts start in System32, so each must
   `Set-Location` to the repo root (`bin/fbk-harness-sync-auto.ps1`). Linux
   runs the same steps from `systemd --user` timers:
-  `bin/fbk scheduled_jobs install` (`src/scheduled_jobs.py`).
+  `bin/fbk scheduled_jobs install` (`src/scheduled_jobs.py`). `FBK plugin-sync`
+  (daily) merges upstream releases into our modified Orca plugins
+  (`src/orca_plugin_sync.py`); it stops on conflicts, new test failures or new
+  permissions and never passes `--approve`. Each state Orca took is tagged
+  `fbk-v<upstream version>.<revision>` in the plugin repo, our own commits
+  included; `python -m src.orca_plugin_sync --versions` lists them and
+  `--restore <plugin> <version>` goes back with a new commit.
 - **`fbk quota`** (`src/quota_status.py`) — check it before delegating. Muse
   "SIN DATOS" is not a block; Antigravity is a local estimate only.
   `fbk quota --width` gives the parallel width `min(resources, quota)`; never

@@ -4,9 +4,9 @@
 # and never repairs, commits, pushes or deletes; bounded repair runs in the unattended LLM lane (FBK lane-repair, D111).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File bin\fbk-scheduled.ps1 <job>
-#   jobs: weekly-health | upstream-watch | pc-health | learning-collect | security-check
+#   jobs: weekly-health | upstream-watch | pc-health | learning-collect | security-check | plugin-sync
 # Linux twin: src/scheduled_jobs.py (steps kept equal by tests/test_scheduled_jobs.py).
-param([Parameter(Mandatory = $true)][ValidateSet('weekly-health', 'upstream-watch', 'pc-health', 'learning-collect', 'security-check')][string]$Job)
+param([Parameter(Mandatory = $true)][ValidateSet('weekly-health', 'upstream-watch', 'pc-health', 'learning-collect', 'security-check', 'plugin-sync')][string]$Job)
 
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -52,6 +52,10 @@ $steps = switch ($Job) {
         ) }
     'security-check' { @(
             @{ name = 'security_check'; args = @('-m', 'src.security_check', '--summarize', '--model', 'qwen3.5:4b', '--out', (Join-Path $reports "security-check-$date.md")) }
+        ) }
+    # Merges upstream releases into our modified Orca plugins; never passes --approve.
+    'plugin-sync' { @(
+            @{ name = 'orca_plugin_sync'; args = @('-m', 'src.orca_plugin_sync') }
         ) }
 }
 
